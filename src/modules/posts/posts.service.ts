@@ -13,7 +13,11 @@ import type {
   PostResponseDto,
 } from './dto/post-response.dto';
 import { PostsRepository } from './repositories/posts.repository';
-import type { LatestPostsPageInput, PostRecord } from './types/post.types';
+import type {
+  FriendsFeedPage,
+  FriendsFeedPageInput,
+  PostRecord,
+} from './types/post.types';
 
 @Injectable()
 export class PostsService {
@@ -81,13 +85,15 @@ export class PostsService {
     throw new NotImplementedException('Batch post lookup is not implemented.');
   }
 
-  listLatestVisible(
-    _viewerId: string,
-    _page: LatestPostsPageInput,
-  ): Promise<Page<PostResponseDto>> {
-    throw new NotImplementedException(
-      'Latest visible posts are not implemented.',
-    );
+  async listFriendsFeed(
+    viewerId: string,
+    query: FriendsFeedPageInput,
+  ): Promise<FriendsFeedPage<PostResponseDto>> {
+    const page = await this.repository.listFriendsFeed(viewerId, query);
+    return {
+      items: page.items.map((post) => this.toPostResponse(post)),
+      next: page.next,
+    };
   }
 
   private toPostResponse(record: PostRecord): PostResponseDto {
