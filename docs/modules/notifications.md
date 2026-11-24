@@ -6,9 +6,9 @@
 
 Lưu thông báo trong PostgreSQL, hiển thị danh sách và đồng bộ số chưa đọc.
 HTTP đọc/ghi trạng thái; Socket.IO báo cho ứng dụng tải lại dữ liệu thật.
-Gửi và chấp nhận lời mời kết bạn tạo thông báo trong cùng transaction. `post_reacted` và
-`post_commented` có loại dữ liệu và hàm nội bộ, nhưng chưa có luồng react/bình
-luận lưu DB để gọi hàm đó.
+Gửi và chấp nhận lời mời kết bạn, yêu thích và bình luận bài viết tạo thông báo
+trong cùng transaction. `post_reacted` và `post_commented` trỏ đến bài viết;
+trang chi tiết kiểm tra lại quyền xem khi mở. Không thông báo tự tương tác.
 
 ### Kết nối thời gian thực
 
