@@ -119,6 +119,7 @@ describe('Backend API skeleton (no business logic)', () => {
           `/profile/${RESOURCE_ID}`,
           '/posts',
           '/posts/me',
+          '/feed',
           `/posts?authorId=${RESOURCE_ID}`,
         ].includes(path),
     ),
