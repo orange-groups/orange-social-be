@@ -215,11 +215,11 @@ describe('Creating and listing personal posts', () => {
       .get(url)
       .set('Authorization', 'Bearer test-token')
       .expect(200);
-    expect(listPublicByAuthor).toHaveBeenCalledWith(USER_ID, {
-      authorId: USER_ID,
-      limit: 1,
-      cursor: POST_ID,
-    });
+    expect(listPublicByAuthor).toHaveBeenCalledWith(
+      USER_ID,
+      { authorId: USER_ID, limit: 1, cursor: POST_ID },
+      USER_ID,
+    );
     expect(listOwnPosts).not.toHaveBeenCalled();
     expect(response.body).toMatchObject({
       success: true,

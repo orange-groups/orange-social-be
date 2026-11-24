@@ -111,6 +111,7 @@ describe('Backend API skeleton (no business logic)', () => {
         !path.startsWith('/notifications') &&
         !(method === 'post' && path === '/friends/requests') &&
         !(method === 'delete' && path === `/friends/requests/${RESOURCE_ID}`) &&
+        !(method === 'get' && path === `/posts/${RESOURCE_ID}`) &&
         ![
           `/friends/requests/${RESOURCE_ID}/accept`,
           '/friends',

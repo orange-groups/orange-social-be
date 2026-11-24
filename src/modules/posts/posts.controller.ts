@@ -58,8 +58,11 @@ export class PostsController {
   }
 
   @Get()
-  listByAuthor(@Query() query: ListPostsDto) {
-    return this.posts.listPublicByAuthor(query.authorId, query);
+  listByAuthor(
+    @CurrentUser() user: AccessTokenPayload,
+    @Query() query: ListPostsDto,
+  ) {
+    return this.posts.listPublicByAuthor(query.authorId, query, user.sub);
   }
 
   @Get(':postId')
