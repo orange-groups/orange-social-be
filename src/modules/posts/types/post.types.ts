@@ -21,8 +21,17 @@ export interface PostRecord {
   media: PostAttachment[];
 }
 
-export interface LatestPostsPageInput {
+export interface FriendsFeedPosition {
+  createdAt: string;
+  id: string;
+}
+
+export interface FriendsFeedPageInput {
   limit: number;
-  asOf: Date;
-  after?: { createdAt: Date; id: string };
+  after?: FriendsFeedPosition;
+}
+
+export interface FriendsFeedPage<T> {
+  items: T[];
+  next: FriendsFeedPosition | null;
 }

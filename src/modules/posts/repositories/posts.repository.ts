@@ -4,15 +4,16 @@ import {
   NotFoundException,
   NotImplementedException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../../common/types/page';
 import { DrizzleService } from '../../../database/drizzle.service';
-import { postMedia, posts, users } from '../../../database/schema';
+import { friendships, postMedia, posts, users } from '../../../database/schema';
 import type {
-  LatestPostsPageInput,
+  FriendsFeedPage,
+  FriendsFeedPageInput,
   PostAttachment,
   PostRecord,
 } from '../types/post.types';
@@ -34,6 +35,10 @@ type NewPostMedia = Pick<
   typeof postMedia.$inferInsert,
   'type' | 'url' | 'storageKey'
 >;
+type PostWithAuthor = {
+  post: typeof posts.$inferSelect;
+  author: PostRecord['author'];
+};
 
 @Injectable()
 export class PostsRepository {
@@ -142,6 +147,15 @@ export class PostsRepository {
       .limit(limit + 1);
 
     const page = rows.slice(0, limit);
+    const hasMore = rows.length > limit;
+    return {
+      items: await this.attachMedia(page),
+      hasMore,
+      nextCursor: hasMore ? (page.at(-1)?.post.id ?? null) : null,
+    };
+  }
+
+  private async attachMedia(page: PostWithAuthor[]): Promise<PostRecord[]> {
     const attachments = page.length
       ? await this.drizzle.db
           .select({ ...MEDIA_COLUMNS, postId: postMedia.postId })
@@ -160,16 +174,11 @@ export class PostsRepository {
       items.push(media);
       byPost.set(postId, items);
     }
-    const hasMore = rows.length > limit;
-    return {
-      items: page.map(({ post, author }) => ({
-        ...post,
-        author,
-        media: byPost.get(post.id) ?? [],
-      })),
-      hasMore,
-      nextCursor: hasMore ? (page.at(-1)?.post.id ?? null) : null,
-    };
+    return page.map(({ post, author }) => ({
+      ...post,
+      author,
+      media: byPost.get(post.id) ?? [],
+    }));
   }
 
   findVisiblePost(
@@ -189,10 +198,51 @@ export class PostsRepository {
     );
   }
 
-  listLatestVisible(
-    _viewerId: string,
-    _page: LatestPostsPageInput,
-  ): Promise<Page<PostRecord>> {
-    throw new NotImplementedException('Latest posts query is not implemented.');
+  async listFriendsFeed(
+    viewerId: string,
+    { limit, after }: FriendsFeedPageInput,
+  ): Promise<FriendsFeedPage<PostRecord>> {
+    const db = this.drizzle.db;
+    const viewerFriend = db
+      .select({ id: friendships.friendId })
+      .from(friendships)
+      .where(
+        and(
+          eq(friendships.userId, viewerId),
+          eq(friendships.friendId, posts.authorId),
+        ),
+      );
+    const rows = await db
+      .select({
+        post: posts,
+        author: AUTHOR_COLUMNS,
+        // Cursor must preserve PostgreSQL precision when posts share a millisecond.
+        cursorTime: sql<string>`to_char(${posts.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(
+        and(
+          exists(viewerFriend),
+          isNull(posts.groupId),
+          isNull(posts.deletedAt),
+          isNull(users.deletedAt),
+          inArray(posts.privacy, ['public', 'friends']),
+          after
+            ? sql`(${posts.createdAt}, ${posts.id}) < (${after.createdAt}::timestamptz, ${after.id}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(posts.createdAt), desc(posts.id))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      items: await this.attachMedia(page),
+      next:
+        rows.length > limit && last
+          ? { id: last.post.id, createdAt: last.cursorTime }
+          : null,
+    };
   }
 }
