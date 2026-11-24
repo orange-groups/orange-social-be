@@ -2,10 +2,12 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   NotImplementedException,
 } from '@nestjs/common';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../common/types/page';
+import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
 import type { CreatePostDto } from './dto/create-post.dto';
 import type {
@@ -54,17 +56,41 @@ export class PostsService {
     };
   }
 
-  getVisiblePost(_viewerId: string, _postId: string): Promise<PostResponseDto> {
-    throw new NotImplementedException(
-      'Post detail and visibility are not implemented.',
+  async getVisiblePost(
+    viewerId: string,
+    postId: string,
+  ): Promise<PostResponseDto> {
+    const post = await this.repository.findVisiblePost(viewerId, postId);
+    if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
+    return this.toPostResponse(post);
+  }
+
+  async lockVisiblePost(
+    tx: DatabaseTransaction,
+    viewerId: string,
+    postId: string,
+    lock: 'update' | 'share' = 'update',
+  ) {
+    const post = await this.repository.lockVisiblePost(
+      tx,
+      viewerId,
+      postId,
+      lock,
     );
+    if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
+    return post;
   }
 
   async listPublicByAuthor(
     authorId: string,
     query: CursorPaginationDto,
+    viewerId: string,
   ): Promise<Page<PostResponseDto>> {
-    const page = await this.repository.listPublicByAuthor(authorId, query);
+    const page = await this.repository.listPublicByAuthor(
+      authorId,
+      query,
+      viewerId,
+    );
     return {
       ...page,
       items: page.items.map((post) => this.toPostResponse(post)),
@@ -104,6 +130,7 @@ export class PostsService {
       media: record.media,
       privacy: record.privacy,
       reactionCount: record.reactionCount,
+      currentUserReaction: record.currentUserReaction ?? null,
       commentCount: record.commentCount,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),

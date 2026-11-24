@@ -4,17 +4,34 @@ import {
   NotFoundException,
   NotImplementedException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
-import type { SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../../common/types/page';
 import { DrizzleService } from '../../../database/drizzle.service';
-import { friendships, postMedia, posts, users } from '../../../database/schema';
+import {
+  friendships,
+  postMedia,
+  postReactions,
+  posts,
+  users,
+} from '../../../database/schema';
+import type { DatabaseTransaction } from '../../../database/types/transaction';
 import type {
   FriendsFeedPage,
   FriendsFeedPageInput,
   PostAttachment,
+  PostReaction,
   PostRecord,
 } from '../types/post.types';
 
@@ -38,16 +55,65 @@ type NewPostMedia = Pick<
 type PostWithAuthor = {
   post: typeof posts.$inferSelect;
   author: PostRecord['author'];
+  currentUserReaction: PostReaction | null;
 };
 
 @Injectable()
 export class PostsRepository {
   constructor(private readonly drizzle: DrizzleService) {}
 
-  buildVisibilityPredicate(_viewerId: string): SQL {
-    throw new NotImplementedException(
-      'Post visibility SQL is not implemented.',
+  private friendshipPredicate(viewerId: string) {
+    return exists(
+      this.drizzle.db
+        .select({ id: friendships.friendId })
+        .from(friendships)
+        .where(
+          and(
+            eq(friendships.userId, viewerId),
+            eq(friendships.friendId, posts.authorId),
+          ),
+        ),
     );
+  }
+
+  private buildVisibilityPredicate(viewerId: string) {
+    return and(
+      isNull(posts.groupId),
+      isNull(posts.deletedAt),
+      isNull(users.deletedAt),
+      or(
+        eq(posts.authorId, viewerId),
+        eq(posts.privacy, 'public'),
+        and(eq(posts.privacy, 'friends'), this.friendshipPredicate(viewerId)),
+      ),
+    );
+  }
+
+  private viewerReaction(viewerId: string) {
+    return and(
+      eq(postReactions.postId, posts.id),
+      eq(postReactions.userId, viewerId),
+    );
+  }
+
+  async lockVisiblePost(
+    tx: DatabaseTransaction,
+    viewerId: string,
+    postId: string,
+    lock: 'update' | 'share',
+  ) {
+    const [post] = await tx
+      .select({
+        id: posts.id,
+        authorId: posts.authorId,
+        reactionCount: posts.reactionCount,
+        commentCount: posts.commentCount,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(and(eq(posts.id, postId), this.buildVisibilityPredicate(viewerId)))
+      .for(lock, { of: posts });
+    return post;
   }
 
   async insertPost(
@@ -93,12 +159,13 @@ export class PostsRepository {
     userId: string,
     query: CursorPaginationDto,
   ): Promise<Page<PostRecord>> {
-    return this.listAuthorPosts(userId, query, 'own');
+    return this.listAuthorPosts(userId, query, 'own', userId);
   }
 
   async listPublicByAuthor(
     authorId: string,
     query: CursorPaginationDto,
+    viewerId: string,
   ): Promise<Page<PostRecord>> {
     const [author] = await this.drizzle.db
       .select({ id: users.id })
@@ -107,13 +174,14 @@ export class PostsRepository {
       .limit(1);
     if (!author) throw new NotFoundException('Không tìm thấy tác giả.');
 
-    return this.listAuthorPosts(authorId, query, 'public');
+    return this.listAuthorPosts(authorId, query, 'public', viewerId);
   }
 
   private async listAuthorPosts(
     authorId: string,
     { limit, cursor }: CursorPaginationDto,
     scope: 'own' | 'public',
+    viewerId: string,
   ): Promise<Page<PostRecord>> {
     const anchor = alias(posts, 'anchor');
     const anchorFilter = cursor
@@ -125,9 +193,14 @@ export class PostsRepository {
         )
       : undefined;
     const rows = await this.drizzle.db
-      .select({ post: posts, author: AUTHOR_COLUMNS })
+      .select({
+        post: posts,
+        author: AUTHOR_COLUMNS,
+        currentUserReaction: postReactions.type,
+      })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postReactions, this.viewerReaction(viewerId))
       .where(
         and(
           eq(posts.authorId, authorId),
@@ -174,18 +247,32 @@ export class PostsRepository {
       items.push(media);
       byPost.set(postId, items);
     }
-    return page.map(({ post, author }) => ({
+    return page.map(({ post, author, currentUserReaction }) => ({
       ...post,
       author,
+      currentUserReaction,
       media: byPost.get(post.id) ?? [],
     }));
   }
 
-  findVisiblePost(
-    _viewerId: string,
-    _postId: string,
+  async findVisiblePost(
+    viewerId: string,
+    postId: string,
   ): Promise<PostRecord | undefined> {
-    throw new NotImplementedException('Visible post query is not implemented.');
+    const rows = await this.drizzle.db
+      .select({
+        post: posts,
+        author: AUTHOR_COLUMNS,
+        currentUserReaction: postReactions.type,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postReactions, this.viewerReaction(viewerId))
+      .where(
+        and(eq(posts.id, postId), this.buildVisibilityPredicate(viewerId)),
+      );
+    const [post] = await this.attachMedia(rows);
+    return post;
   }
 
   softDeleteOwnPost(_userId: string, _postId: string): Promise<boolean> {
@@ -203,27 +290,20 @@ export class PostsRepository {
     { limit, after }: FriendsFeedPageInput,
   ): Promise<FriendsFeedPage<PostRecord>> {
     const db = this.drizzle.db;
-    const viewerFriend = db
-      .select({ id: friendships.friendId })
-      .from(friendships)
-      .where(
-        and(
-          eq(friendships.userId, viewerId),
-          eq(friendships.friendId, posts.authorId),
-        ),
-      );
     const rows = await db
       .select({
         post: posts,
         author: AUTHOR_COLUMNS,
+        currentUserReaction: postReactions.type,
         // Cursor must preserve PostgreSQL precision when posts share a millisecond.
         cursorTime: sql<string>`to_char(${posts.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postReactions, this.viewerReaction(viewerId))
       .where(
         and(
-          exists(viewerFriend),
+          this.friendshipPredicate(viewerId),
           isNull(posts.groupId),
           isNull(posts.deletedAt),
           isNull(users.deletedAt),
