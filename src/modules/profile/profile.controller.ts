@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -20,6 +21,7 @@ import {
   CoverFileInterceptor,
 } from '../media/avatar-file.interceptor';
 import type { ProfileImageFile } from '../media/avatar-file.interceptor';
+import { AttachProfileAssetDto } from './dto/attach-profile-asset.dto';
 import { CompleteProfileImageDto } from './dto/complete-profile-image.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ProfileService } from './profile.service';
@@ -47,8 +49,13 @@ export class ProfileController {
   @UseInterceptors(AvatarFileInterceptor)
   updateAvatar(
     @CurrentUser() user: AccessTokenPayload,
+    @Body() dto: AttachProfileAssetDto,
     @UploadedFile() file?: ProfileImageFile,
   ) {
+    if (dto.assetId) {
+      if (file) throw new BadRequestException();
+      return this.profile.attachAsset(user.sub, dto.assetId, 'avatar');
+    }
     return this.profile.updateAvatar(user.sub, file?.buffer);
   }
 
@@ -57,8 +64,13 @@ export class ProfileController {
   @UseInterceptors(CoverFileInterceptor)
   updateCover(
     @CurrentUser() user: AccessTokenPayload,
+    @Body() dto: AttachProfileAssetDto,
     @UploadedFile() file?: ProfileImageFile,
   ) {
+    if (dto.assetId) {
+      if (file) throw new BadRequestException();
+      return this.profile.attachAsset(user.sub, dto.assetId, 'cover');
+    }
     return this.profile.updateCover(user.sub, file?.buffer);
   }
 
