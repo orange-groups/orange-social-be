@@ -6,6 +6,7 @@ import {
   NotFoundException,
   PayloadTooLargeException,
   HttpException,
+  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -28,6 +29,196 @@ export class ManagedMediaService {
   }
   private summary(row: typeof mediaAssets.$inferSelect) {
     return { id: row.id, type: row.type, bytes: row.bytes, status: row.state };
+  }
+  private isDirect(row: typeof mediaAssets.$inferSelect) {
+    return row.digest.startsWith('direct:v1:');
+  }
+  private directDeadline(row: typeof mediaAssets.$inferSelect) {
+    return row.createdAt.getTime() + 65 * 60 * 1000;
+  }
+  private async activeUser(tx: DatabaseTransaction, userId: string) {
+    const [user] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.deletedAt)))
+      .for('no key update');
+    if (!user) throw new NotFoundException();
+  }
+  async prepare(
+    userId: string,
+    input: {
+      requestId: string;
+      purpose: Purpose;
+      type: 'image' | 'video';
+      bytes: number;
+    },
+  ) {
+    const { requestId: id, purpose, type, bytes } = input;
+    if (type === 'video' && purpose !== 'post')
+      throw new UnsupportedMediaTypeException();
+    const max =
+      (type === 'video' ? 20 : purpose === 'avatar' ? 2 : 5) * 1024 * 1024;
+    if (!Number.isSafeInteger(bytes) || bytes <= 0)
+      throw new BadRequestException();
+    if (bytes > max) throw new PayloadTooLargeException();
+    const digest = `direct:v1:${purpose}:${type}:${bytes}`;
+    const row = await this.drizzle.db.transaction(async (tx) => {
+      await this.activeUser(tx, userId);
+      const [existing] = await tx
+        .select()
+        .from(mediaAssets)
+        .where(eq(mediaAssets.id, id))
+        .for('update');
+      if (existing) {
+        if (
+          existing.ownerId !== userId ||
+          existing.digest !== digest ||
+          existing.purpose !== purpose ||
+          existing.type !== type ||
+          existing.bytes !== bytes
+        )
+          throw new ConflictException('Mã upload đã được dùng.');
+        if (
+          !['uploading', 'uploaded', 'attached'].includes(existing.state) ||
+          (existing.state !== 'attached' &&
+            existing.availableUntil.getTime() <= Date.now())
+        )
+          throw new ConflictException('Upload đã hết hạn hoặc hủy.');
+        return existing;
+      }
+      const [quota] = await tx
+        .select({
+          minute: sql<number>`count(*) filter(where ${mediaAssets.createdAt}>clock_timestamp()-interval '1 minute')::int`,
+          daily: sql<number>`count(*)::int`,
+          bytes: sql<number>`coalesce(sum(${mediaAssets.bytes}),0)::float8`,
+        })
+        .from(mediaAssets)
+        .where(
+          and(
+            eq(mediaAssets.ownerId, userId),
+            sql`${mediaAssets.createdAt}>clock_timestamp()-interval '1 day'`,
+          ),
+        );
+      if (
+        quota.minute >= this.number('MEDIA_UPLOADS_PER_MINUTE', 10) ||
+        quota.daily >= this.number('MEDIA_UPLOADS_PER_DAY', 200) ||
+        quota.bytes + bytes >
+          this.number('MEDIA_BYTES_PER_DAY', 500 * 1024 * 1024)
+      )
+        throw new HttpException('Vượt quota upload.', 429);
+      const now = new Date();
+      const [created] = await tx
+        .insert(mediaAssets)
+        .values({
+          id,
+          ownerId: userId,
+          purpose,
+          type,
+          bytes,
+          digest,
+          format: '',
+          state: 'uploading',
+          storageKey: `orange-social/managed/${userId}/${id}`,
+          createdAt: now,
+          availableUntil: new Date(
+            now.getTime() +
+              Math.max(
+                65 * 60 * 1000,
+                this.number('MEDIA_UNATTACHED_TTL_MS', 3600000),
+              ),
+          ),
+          leaseUntil: null,
+        })
+        .returning();
+      return created;
+    });
+    if (row.state !== 'uploading') return { asset: this.summary(row) };
+    // Never renew a signature beyond the original cleanup horizon.
+    if (Date.now() >= row.createdAt.getTime() + 3600000)
+      throw new ConflictException(
+        'Chữ ký đã hết hạn; hãy xác nhận upload hoặc tạo lượt mới.',
+      );
+    return {
+      assetId: row.id,
+      ...this.cloud.prepareManaged(
+        row.storageKey,
+        row.type,
+        Math.floor(row.createdAt.getTime() / 1000),
+      ),
+    };
+  }
+  async complete(userId: string, id: string) {
+    const asset = await this.drizzle.db.transaction(async (tx) => {
+      await this.activeUser(tx, userId);
+      const [row] = await tx
+        .select()
+        .from(mediaAssets)
+        .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
+        .for('update');
+      if (!row || !this.isDirect(row)) throw new NotFoundException();
+      if (
+        !['uploading', 'uploaded', 'attached'].includes(row.state) ||
+        (row.state !== 'attached' && row.availableUntil.getTime() <= Date.now())
+      )
+        throw new ConflictException();
+      return row;
+    });
+    if (asset.state !== 'uploading') return this.summary(asset);
+    const metadata = await this.cloud.inspectManaged(
+      asset.storageKey,
+      asset.type,
+    );
+    const { width, height, bytes, format, duration } = metadata;
+    const valid =
+      metadata.public_id === asset.storageKey &&
+      metadata.resource_type === asset.type &&
+      metadata.type === 'authenticated' &&
+      Number.isSafeInteger(bytes) &&
+      bytes === asset.bytes &&
+      typeof format === 'string' &&
+      (asset.type === 'image'
+        ? ['jpg', 'jpeg', 'png', 'webp']
+        : ['mp4', 'webm']
+      ).includes(format) &&
+      typeof width === 'number' &&
+      typeof height === 'number' &&
+      Number.isSafeInteger(width) &&
+      Number.isSafeInteger(height) &&
+      width > 0 &&
+      height > 0 &&
+      width * height <= (asset.type === 'image' ? 25_000_000 : 16_777_216) &&
+      (asset.type === 'image'
+        ? (metadata.pages === undefined || metadata.pages === 1) &&
+          (metadata.frames === undefined || metadata.frames === 1)
+        : typeof duration === 'number' &&
+          Number.isFinite(duration) &&
+          duration > 0 &&
+          duration <= 600);
+    return this.drizzle.db.transaction(async (tx) => {
+      await this.activeUser(tx, userId);
+      const [row] = await tx
+        .select()
+        .from(mediaAssets)
+        .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
+        .for('update');
+      if (
+        !row ||
+        !['uploading', 'uploaded', 'attached'].includes(row.state) ||
+        (row.state !== 'attached' && row.availableUntil.getTime() <= Date.now())
+      )
+        throw new ConflictException();
+      if (row.state !== 'uploading') return this.summary(row);
+      if (!valid)
+        throw new UnsupportedMediaTypeException(
+          'Metadata media không khớp hoặc vượt giới hạn.',
+        );
+      const [ready] = await tx
+        .update(mediaAssets)
+        .set({ state: 'uploaded', format, leaseUntil: null })
+        .where(eq(mediaAssets.id, id))
+        .returning();
+      return this.summary(ready);
+    });
   }
   async upload(
     userId: string,
@@ -193,14 +384,25 @@ export class ManagedMediaService {
         .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
         .for('update');
       if (!row) throw new NotFoundException();
-      if (row.state === 'attached' || row.state === 'uploading')
+      if (
+        row.state === 'attached' ||
+        (row.state === 'uploading' && !this.isDirect(row))
+      )
         throw new ConflictException('Không thể hủy asset đang được dùng.');
-      if (row.state === 'uploaded')
+      if (
+        row.state === 'uploaded' ||
+        (row.state === 'uploading' && this.isDirect(row))
+      )
         await tx
           .update(mediaAssets)
           .set({
             state: 'queued',
-            availableUntil: new Date(Date.now() + 3600000),
+            availableUntil: new Date(
+              Math.max(
+                Date.now() + 3600000,
+                this.isDirect(row) ? this.directDeadline(row) : 0,
+              ),
+            ),
           })
           .where(eq(mediaAssets.id, id));
     });
@@ -288,16 +490,24 @@ export class ManagedMediaService {
       if (!user) throw new NotFoundException();
       const old = purpose === 'avatar' ? user.avatarUrl : user.coverUrl;
       const asset = await this.claim(tx, userId, id, purpose, userId);
-      if (!asset.providerUrl) throw new ConflictException();
+      const providerUrl = this.isDirect(asset)
+        ? this.cloud.profileDeliveryUrl(asset.storageKey, asset.format)
+        : asset.providerUrl;
+      if (!providerUrl) throw new ConflictException();
+      if (this.isDirect(asset))
+        await tx
+          .update(mediaAssets)
+          .set({ providerUrl })
+          .where(eq(mediaAssets.id, id));
       await tx
         .update(users)
         .set(
           purpose === 'avatar'
-            ? { avatarUrl: asset.providerUrl, updatedAt: new Date() }
-            : { coverUrl: asset.providerUrl, updatedAt: new Date() },
+            ? { avatarUrl: providerUrl, updatedAt: new Date() }
+            : { coverUrl: providerUrl, updatedAt: new Date() },
         )
         .where(eq(users.id, userId));
-      if (old !== asset.providerUrl) {
+      if (old !== providerUrl) {
         const previous = old
           ? await tx
               .select({ id: mediaAssets.id })
@@ -317,8 +527,8 @@ export class ManagedMediaService {
         );
       }
       return purpose === 'avatar'
-        ? { avatarUrl: asset.providerUrl }
-        : { coverUrl: asset.providerUrl };
+        ? { avatarUrl: providerUrl }
+        : { coverUrl: providerUrl };
     });
   }
   async removeProfile(userId: string, purpose: 'avatar' | 'cover') {
@@ -371,7 +581,7 @@ export class ManagedMediaService {
         .select()
         .from(mediaAssets)
         .where(
-          sql`${mediaAssets.attempts}<3 and ${mediaAssets.availableUntil}<clock_timestamp() and ((${mediaAssets.state} in ('uploaded','queued','uploading','error') and (${mediaAssets.leaseUntil} is null or ${mediaAssets.leaseUntil}<clock_timestamp())) or (${mediaAssets.state}='deleting' and ${mediaAssets.leaseUntil}<clock_timestamp()))`,
+          sql`(${mediaAssets.digest} not like 'direct:v1:%' or ${mediaAssets.createdAt}+interval '65 minutes'<clock_timestamp()) and ${mediaAssets.attempts}<3 and ${mediaAssets.availableUntil}<clock_timestamp() and ((${mediaAssets.state} in ('uploaded','queued','uploading','error') and (${mediaAssets.leaseUntil} is null or ${mediaAssets.leaseUntil}<clock_timestamp())) or (${mediaAssets.state}='deleting' and ${mediaAssets.leaseUntil}<clock_timestamp()))`,
         )
         .orderBy(asc(mediaAssets.id))
         .limit(Math.min(100, Math.max(1, limit)))
@@ -398,11 +608,13 @@ export class ManagedMediaService {
       failed = 0;
     for (const row of candidates) {
       try {
-        await this.cloud.destroyManaged(
-          row.storageKey,
-          row.type,
-          row.purpose === 'post' || row.purpose === 'story',
-        );
+        if (this.isDirect(row)) await this.cloud.destroyDirect(row.storageKey);
+        else
+          await this.cloud.destroyManaged(
+            row.storageKey,
+            row.type,
+            row.purpose === 'post' || row.purpose === 'story',
+          );
         await this.drizzle.db
           .update(mediaAssets)
           .set({

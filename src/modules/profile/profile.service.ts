@@ -153,6 +153,10 @@ export class ProfileService {
     });
   }
 
+  attachAsset(userId: string, assetId: string, purpose: 'avatar' | 'cover') {
+    return this.managed.replaceProfile(userId, assetId, purpose);
+  }
+
   async updateAvatar(
     userId: string,
     image: Buffer | undefined,

@@ -158,6 +158,81 @@ export class CloudinaryService {
       },
     );
   }
+  prepareManaged(publicId: string, type: 'image' | 'video', timestamp: number) {
+    this.configureUpload();
+    const fields: Record<string, string> = {
+      public_id: publicId,
+      timestamp: String(timestamp),
+      type: 'authenticated',
+      overwrite: 'false',
+      allowed_formats: type === 'image' ? 'jpg,jpeg,png,webp' : 'mp4,webm',
+    };
+    const signature = cloudinary.utils.api_sign_request(
+      fields,
+      this.config.getOrThrow<string>('CLOUDINARY_API_SECRET').trim(),
+    );
+    return {
+      uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(this.config.getOrThrow<string>('CLOUDINARY_CLOUD_NAME').trim())}/${type}/upload`,
+      fields: {
+        ...fields,
+        api_key: this.config.getOrThrow<string>('CLOUDINARY_API_KEY').trim(),
+        signature,
+      },
+    };
+  }
+
+  async inspectManaged(publicId: string, type: 'image' | 'video') {
+    this.configureUpload();
+    // The resource endpoint is server-selected: resource_type is not signed.
+    const result: unknown = await cloudinary.api
+      .resource(publicId, {
+        resource_type: type,
+        type: 'authenticated',
+        timeout: 15000,
+      })
+      .catch(() => {
+        throw new BadGatewayException(
+          'Không xác minh được media. Hãy thử lại.',
+        );
+      });
+    if (!result || typeof result !== 'object') throw new BadGatewayException();
+    return result as Record<string, unknown>;
+  }
+
+  profileDeliveryUrl(publicId: string, format: string) {
+    this.configureUpload();
+    return cloudinary.url(publicId, {
+      resource_type: 'image',
+      type: 'authenticated',
+      sign_url: true,
+      secure: true,
+      format,
+    });
+  }
+
+  async destroyDirect(publicId: string) {
+    // A signature can be replayed against another resource_type endpoint.
+    for (const resourceType of ['image', 'video', 'raw'] as const) {
+      this.configureUpload();
+      const result: unknown = await cloudinary.uploader
+        .destroy(publicId, {
+          resource_type: resourceType,
+          type: 'authenticated',
+          invalidate: true,
+        })
+        .catch(() => {
+          throw new BadGatewayException();
+        });
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('result' in result) ||
+        (result.result !== 'ok' && result.result !== 'not found')
+      )
+        throw new BadGatewayException();
+    }
+  }
+
   async readManaged(publicId: string, type: 'image' | 'video', format: string) {
     this.configureUpload();
     const url = cloudinary.url(publicId, {
