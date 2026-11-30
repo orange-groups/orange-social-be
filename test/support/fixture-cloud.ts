@@ -6,6 +6,7 @@ export function createFixtureCloud() {
     string,
     { bytes: Buffer; type: 'image' | 'video'; restricted: boolean }
   >();
+  const metadata = new Map<string, Record<string, unknown>>();
   const calls: { operation: string; publicId: string }[] = [];
   const key = (id: string, type: string, restricted: boolean) =>
     `${restricted ? 'authenticated' : 'upload'}:${type}:${id}`;
@@ -43,7 +44,61 @@ export function createFixtureCloud() {
   return {
     objects,
     calls,
+    metadata,
+    directUpload: (
+      publicId: string,
+      type: 'image' | 'video' = 'image',
+      overrides: Record<string, unknown> = {},
+    ) => {
+      objects.set(key(publicId, type, true), {
+        bytes: Buffer.alloc(32, 7),
+        type,
+        restricted: true,
+      });
+      metadata.set(publicId, {
+        public_id: publicId,
+        resource_type: type,
+        type: 'authenticated',
+        bytes: 32,
+        format: type === 'image' ? 'png' : 'mp4',
+        width: 32,
+        height: 32,
+        ...(type === 'video' ? { duration: 1 } : {}),
+        ...overrides,
+      });
+    },
     provider: {
+      prepareManaged: (
+        publicId: string,
+        type: 'image' | 'video',
+        timestamp: number,
+      ) => {
+        calls.push({ operation: 'sign', publicId });
+        return {
+          uploadUrl: `https://api.cloudinary.com/v1_1/fixture/${type}/upload`,
+          fields: {
+            public_id: publicId,
+            type: 'authenticated',
+            overwrite: 'false',
+            timestamp: String(timestamp),
+            signature: 'fixture-signature',
+            api_key: 'fixture-key',
+          },
+        };
+      },
+      inspectManaged: (publicId: string) => {
+        calls.push({ operation: 'inspect', publicId });
+        const result = metadata.get(publicId);
+        if (!result) throw new BadGatewayException('Fixture missing');
+        return Promise.resolve(result);
+      },
+      profileDeliveryUrl: (publicId: string, format: string) =>
+        `https://fixture.invalid/image/authenticated/s--fixture--/${encodeURIComponent(publicId)}.${format}`,
+      destroyDirect: async (publicId: string) => {
+        for (const type of ['image', 'video'] as const)
+          await destroyManaged(publicId, type, true);
+        metadata.delete(publicId);
+      },
       uploadManaged,
       readManaged,
       destroyManaged,
