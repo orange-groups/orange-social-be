@@ -1,6 +1,7 @@
 import type { UserSummary } from '../../../common/types/user-summary';
 
 export type PostPrivacy = 'public' | 'friends' | 'only_me';
+export type PostReaction = 'like' | 'love';
 
 export interface PostAttachment {
   id: string;
@@ -9,6 +10,7 @@ export interface PostAttachment {
 }
 
 export interface PostRecord {
+  revision?: number;
   id: string;
   author: UserSummary;
   content: string | null;
@@ -19,10 +21,20 @@ export interface PostRecord {
   updatedAt: Date;
   deletedAt: Date | null;
   media: PostAttachment[];
+  currentUserReaction?: PostReaction | null;
 }
 
-export interface LatestPostsPageInput {
+export interface FriendsFeedPosition {
+  createdAt: string;
+  id: string;
+}
+
+export interface FriendsFeedPageInput {
   limit: number;
-  asOf: Date;
-  after?: { createdAt: Date; id: string };
+  after?: FriendsFeedPosition;
+}
+
+export interface FriendsFeedPage<T> {
+  items: T[];
+  next: FriendsFeedPosition | null;
 }

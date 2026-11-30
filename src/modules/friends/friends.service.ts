@@ -1,10 +1,8 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../common/types/page';
@@ -23,6 +21,8 @@ import type {
 import type { ListFriendRequestsDto } from './dto/list-friend-requests.dto';
 import { FriendsRepository } from './repositories/friends.repository';
 import type { Relationship } from './types/friends.types';
+
+const REJECTION_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class FriendsService {
@@ -50,9 +50,32 @@ export class FriendsService {
           receiverId,
           tx,
         );
+        if (status === 'outgoing_request') {
+          const pending = await this.repository.findPendingPair(
+            tx,
+            senderId,
+            receiverId,
+          );
+          if (pending && pending.senderId === senderId.toLowerCase()) {
+            return { request: pending, notification: null };
+          }
+        }
         if (status !== 'none') {
           throw new ConflictException(
             'Hai người đã là bạn hoặc đang có lời mời.',
+          );
+        }
+        const rejected = await this.repository.findRejectedRequest(
+          tx,
+          senderId,
+          receiverId,
+        );
+        if (
+          rejected &&
+          Date.now() < rejected.updatedAt.getTime() + REJECTION_COOLDOWN_MS
+        ) {
+          throw new ConflictException(
+            'Vui lòng chờ 24 giờ sau khi lời mời bị từ chối.',
           );
         }
         const request = await this.repository.insertRequest(
@@ -74,7 +97,8 @@ export class FriendsService {
         return { request, notification };
       },
     );
-    this.notifications.publishCreated(request.receiverId, notification);
+    if (notification)
+      this.notifications.publishCreated(request.receiverId, notification);
     return {
       ...request,
       createdAt: request.createdAt.toISOString(),
@@ -169,25 +193,68 @@ export class FriendsService {
     return { requestId, status: 'accepted', friend };
   }
 
-  rejectRequest(
-    _userId: string,
-    _requestId: string,
+  async rejectRequest(
+    userId: string,
+    requestId: string,
   ): Promise<RejectedFriendRequestDto> {
-    throw new NotImplementedException(
-      'Rejecting friend requests is not implemented.',
-    );
+    await this.finishPendingRequest(userId, requestId, 'rejected');
+    return { requestId, status: 'rejected' };
   }
 
   async cancelRequest(
     userId: string,
     requestId: string,
   ): Promise<CancelledFriendRequestDto> {
-    const id = await this.repository.cancelPendingRequest(userId, requestId);
-    if (id) return { requestId: id, status: 'cancelled' };
-    if (!(await this.repository.hasSentRequest(userId, requestId))) {
-      throw new NotFoundException('Không tìm thấy lời mời đã gửi.');
-    }
-    throw new ConflictException('Lời mời không còn ở trạng thái đang chờ.');
+    await this.finishPendingRequest(userId, requestId, 'cancelled');
+    return { requestId, status: 'cancelled' };
+  }
+
+  private async finishPendingRequest(
+    userId: string,
+    requestId: string,
+    next: 'rejected' | 'cancelled',
+  ): Promise<void> {
+    await this.drizzle.db.transaction(async (tx) => {
+      const actor = userId.toLowerCase();
+      // Discover the pair without locking the request first. All mutations
+      // acquire user locks before request locks, preventing lock-order cycles.
+      const initial = await this.repository.findRequest(tx, requestId);
+      const owner =
+        next === 'rejected' ? initial?.receiverId : initial?.senderId;
+      if (!initial || owner !== actor) {
+        throw new NotFoundException('Không tìm thấy lời mời kết bạn.');
+      }
+      if (
+        !(await this.repository.lockPair(
+          tx,
+          initial.senderId,
+          initial.receiverId,
+        ))
+      ) {
+        throw new NotFoundException('Không tìm thấy người dùng.');
+      }
+      const request = await this.repository.findRequestForUpdate(tx, requestId);
+      if (
+        !request ||
+        request.senderId !== initial.senderId ||
+        request.receiverId !== initial.receiverId
+      ) {
+        throw new NotFoundException('Không tìm thấy lời mời kết bạn.');
+      }
+      // Retrying does not extend the rejection cooldown by updating updatedAt.
+      if (request.status === next) return;
+      if (
+        request.status !== 'pending' ||
+        !(await this.repository.transitionRequest(
+          tx,
+          requestId,
+          'pending',
+          next,
+        ))
+      ) {
+        throw new ConflictException('Lời mời không còn ở trạng thái đang chờ.');
+      }
+    });
   }
 
   async listFriends(
@@ -204,8 +271,32 @@ export class FriendsService {
     };
   }
 
-  removeFriend(_userId: string, _targetId: string): Promise<RemovedFriendDto> {
-    throw new NotImplementedException('Removing friends is not implemented.');
+  async removeFriend(
+    userId: string,
+    targetId: string,
+  ): Promise<RemovedFriendDto> {
+    if (userId.toLowerCase() === targetId.toLowerCase()) {
+      throw new BadRequestException('Không thể hủy kết bạn với chính mình.');
+    }
+    await this.drizzle.db.transaction(async (tx) => {
+      if (!(await this.repository.lockPair(tx, userId, targetId))) {
+        throw new NotFoundException('Không tìm thấy người dùng.');
+      }
+      const relationship = await this.repository.getRelationship(
+        userId,
+        targetId,
+        tx,
+      );
+      if (
+        relationship.status === 'incoming_request' ||
+        relationship.status === 'outgoing_request'
+      ) {
+        throw new ConflictException('Hai người đang có lời mời kết bạn.');
+      }
+      // Delete both directions even when only one legacy row remains.
+      await this.repository.deleteFriendshipPair(tx, userId, targetId);
+    });
+    return { userId: targetId, relationship: 'none' };
   }
 
   getRelationship(viewerId: string, targetId: string): Promise<Relationship> {
@@ -219,12 +310,14 @@ export class FriendsService {
     return this.repository.getRelationships(viewerId, targetIds);
   }
 
-  areFriends(
-    _a: string,
-    _b: string,
-    _tx?: DatabaseTransaction,
+  async areFriends(
+    a: string,
+    b: string,
+    tx?: DatabaseTransaction,
   ): Promise<boolean> {
-    throw new NotImplementedException('Friendship lookup is not implemented.');
+    return (
+      (await this.repository.getRelationship(a, b, tx)).status === 'friends'
+    );
   }
 
   countFriends(userId: string, tx?: DatabaseTransaction): Promise<number> {

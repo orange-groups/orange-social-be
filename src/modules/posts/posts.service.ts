@@ -1,19 +1,25 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
-  NotImplementedException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../common/types/page';
+import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
+import type { UpdatePostDto } from './dto/update-post.dto';
 import type { CreatePostDto } from './dto/create-post.dto';
 import type {
   DeletedPostResponseDto,
   PostResponseDto,
 } from './dto/post-response.dto';
 import { PostsRepository } from './repositories/posts.repository';
-import type { LatestPostsPageInput, PostRecord } from './types/post.types';
+import type {
+  FriendsFeedPage,
+  FriendsFeedPageInput,
+  PostRecord,
+} from './types/post.types';
 
 @Injectable()
 export class PostsService {
@@ -28,14 +34,32 @@ export class PostsService {
     files: Buffer[],
   ): Promise<PostResponseDto> {
     const content = dto.content?.trim() || null;
-    if (!content && !files.length) {
+    if (!content && !files.length && !dto.assetIds?.length) {
       throw new BadRequestException(
         'Vui lòng nhập nội dung hoặc đính kèm tệp.',
       );
     }
     const media = await this.media.uploadPostMedia(userId, files);
     return this.toPostResponse(
-      await this.repository.insertPost(userId, content, media),
+      await this.repository.insertPost(
+        userId,
+        content,
+        media,
+        dto.privacy,
+        dto.assetIds,
+        dto.requestId,
+        createHash('sha256')
+          .update(
+            JSON.stringify([
+              content,
+              dto.privacy ?? 'public',
+              dto.assetIds ?? [],
+              files.map((f) => createHash('sha256').update(f).digest('hex')),
+            ]),
+          )
+          .digest('hex'),
+      ),
+      userId,
     );
   }
 
@@ -46,62 +70,108 @@ export class PostsService {
     const page = await this.repository.listOwnPosts(userId, query);
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, userId)),
     };
   }
 
-  getVisiblePost(_viewerId: string, _postId: string): Promise<PostResponseDto> {
-    throw new NotImplementedException(
-      'Post detail and visibility are not implemented.',
+  async getVisiblePost(
+    viewerId: string,
+    postId: string,
+  ): Promise<PostResponseDto> {
+    const post = await this.repository.findVisiblePost(viewerId, postId);
+    if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
+    return this.toPostResponse(post, viewerId);
+  }
+
+  async lockVisiblePost(
+    tx: DatabaseTransaction,
+    viewerId: string,
+    postId: string,
+    lock: 'update' | 'share' = 'update',
+  ) {
+    const post = await this.repository.lockVisiblePost(
+      tx,
+      viewerId,
+      postId,
+      lock,
     );
+    if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
+    return post;
   }
 
   async listPublicByAuthor(
     authorId: string,
     query: CursorPaginationDto,
+    viewerId: string,
   ): Promise<Page<PostResponseDto>> {
-    const page = await this.repository.listPublicByAuthor(authorId, query);
+    const page = await this.repository.listPublicByAuthor(
+      authorId,
+      query,
+      viewerId,
+    );
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
     };
   }
 
-  deleteOwnPost(
-    _userId: string,
-    _postId: string,
+  async updatePost(userId: string, postId: string, dto: UpdatePostDto) {
+    await this.repository.updateOwnPost(userId, postId, dto);
+    return this.getVisiblePost(userId, postId);
+  }
+
+  async deleteOwnPost(
+    userId: string,
+    postId: string,
   ): Promise<DeletedPostResponseDto> {
-    throw new NotImplementedException('Post deletion is not implemented.');
+    if (!(await this.repository.softDeleteOwnPost(userId, postId)))
+      throw new NotFoundException('Không tìm thấy bài viết.');
+    return { id: postId, deleted: true };
   }
 
-  listVisibleByIds(
-    _viewerId: string,
-    _ids: string[],
+  async listVisibleByIds(
+    viewerId: string,
+    ids: string[],
   ): Promise<PostResponseDto[]> {
-    throw new NotImplementedException('Batch post lookup is not implemented.');
-  }
-
-  listLatestVisible(
-    _viewerId: string,
-    _page: LatestPostsPageInput,
-  ): Promise<Page<PostResponseDto>> {
-    throw new NotImplementedException(
-      'Latest visible posts are not implemented.',
+    return (await this.repository.listVisibleByIds(viewerId, ids)).map((post) =>
+      this.toPostResponse(post, viewerId),
     );
   }
 
-  private toPostResponse(record: PostRecord): PostResponseDto {
+  async listFriendsFeed(
+    viewerId: string,
+    query: FriendsFeedPageInput,
+  ): Promise<FriendsFeedPage<PostResponseDto>> {
+    const page = await this.repository.listFriendsFeed(viewerId, query);
+    return {
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
+      next: page.next,
+    };
+  }
+
+  private toPostResponse(
+    record: PostRecord,
+    viewerId?: string,
+  ): PostResponseDto {
     return {
       id: record.id,
+      revision: record.revision ?? 1,
       author: record.author,
       content: record.content,
-      media: record.media,
+      media:
+        record.privacy === 'public'
+          ? record.media
+          : record.media.filter((m) => m.url.startsWith('/media/assets/')),
       privacy: record.privacy,
       reactionCount: record.reactionCount,
+      currentUserReaction: record.currentUserReaction ?? null,
       commentCount: record.commentCount,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
-      permissions: { canEdit: false, canDelete: false },
+      permissions: {
+        canEdit: record.author.id === viewerId,
+        canDelete: record.author.id === viewerId,
+      },
     };
   }
 }

@@ -111,14 +111,20 @@ describe('Backend API skeleton (no business logic)', () => {
         !path.startsWith('/notifications') &&
         !(method === 'post' && path === '/friends/requests') &&
         !(method === 'delete' && path === `/friends/requests/${RESOURCE_ID}`) &&
+        !(method === 'get' && path === `/posts/${RESOURCE_ID}`) &&
+        !(method === 'delete' && path === `/posts/${RESOURCE_ID}`) &&
         ![
           `/friends/requests/${RESOURCE_ID}/accept`,
+          `/friends/requests/${RESOURCE_ID}/reject`,
+          `/friends/${RESOURCE_ID}`,
           '/friends',
           '/friends/requests?direction=incoming',
           '/profile/me',
+          '/profile/me/avatar',
           `/profile/${RESOURCE_ID}`,
           '/posts',
           '/posts/me',
+          '/feed',
           `/posts?authorId=${RESOURCE_ID}`,
         ].includes(path),
     ),
