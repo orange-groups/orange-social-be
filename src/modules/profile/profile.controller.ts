@@ -76,6 +76,11 @@ export class ProfileController {
     return this.profile.removeAvatar(user.sub);
   }
 
+  @Delete('me/cover')
+  deleteCover(@CurrentUser() user: AccessTokenPayload) {
+    return this.profile.removeCover(user.sub);
+  }
+
   @Get(':userId')
   getById(
     @CurrentUser() user: AccessTokenPayload,
