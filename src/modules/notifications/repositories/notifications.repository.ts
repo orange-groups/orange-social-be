@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isUUID } from 'class-validator';
 import type { Page } from '../../../common/types/page';
 import type { UserSummary } from '../../../common/types/user-summary';
 import { DrizzleService } from '../../../database/drizzle.service';
-import { notifications, users } from '../../../database/schema';
+import {
+  notifications,
+  users,
+  posts,
+  friendships,
+} from '../../../database/schema';
 import type { DatabaseTransaction } from '../../../database/types/transaction';
 import type { ListNotificationsDto } from '../dto/list-notifications.dto';
 import type {
@@ -87,6 +92,31 @@ export class NotificationsRepository {
     return { id, created: !!inserted };
   }
 
+  private async redactPostTargets(userId: string, items: NotificationRecord[]) {
+    const ids = items.flatMap((item) =>
+      item.target?.type === 'post' ? [item.target.id] : [],
+    );
+    if (!ids.length) return items;
+    const visible = await this.drizzle.db
+      .select({ id: posts.id })
+      .from(posts)
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .where(
+        sql`${inArray(posts.id, ids)} AND ${posts.deletedAt} IS NULL AND ${posts.groupId} IS NULL AND ${users.deletedAt} IS NULL AND (${posts.authorId} = ${userId} OR ${posts.privacy} = 'public' OR (${posts.privacy} = 'friends' AND EXISTS (SELECT 1 FROM ${friendships} WHERE ${friendships.userId} = ${userId} AND ${friendships.friendId} = ${posts.authorId})))`,
+      );
+    const allowed = new Set(visible.map((p) => p.id));
+    return items.map((item) =>
+      item.target?.type === 'post' && !allowed.has(item.target.id)
+        ? {
+            ...item,
+            actor: null,
+            content: 'Nội dung không còn khả dụng.',
+            target: null,
+          }
+        : item,
+    );
+  }
+
   async listForUser(
     userId: string,
     { limit, cursor, unreadOnly }: ListNotificationsDto,
@@ -131,7 +161,7 @@ export class NotificationsRepository {
       .slice(0, limit)
       .map(({ link, ...row }) => ({ ...row, target: parseTarget(link) }));
     return {
-      items,
+      items: await this.redactPostTargets(userId, items),
       hasMore,
       nextCursor: hasMore ? (items.at(-1)?.id ?? null) : null,
     };

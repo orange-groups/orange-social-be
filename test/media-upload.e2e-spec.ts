@@ -1,249 +1,285 @@
-import { BadGatewayException, INestApplication, Logger } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import type { SQL } from 'drizzle-orm';
-import { PgDialect } from 'drizzle-orm/pg-core';
+import { BadGatewayException } from '@nestjs/common';
 import request from 'supertest';
-import type { App } from 'supertest/types';
-import { AppModule } from '../src/app.module';
-import { configureHttpApi } from '../src/common/configure-http-api';
-import { DrizzleService } from '../src/database/drizzle.service';
-import { users } from '../src/database/schema';
-import { AuthSessionService } from '../src/modules/auth/auth-session.service';
-import { CloudinaryService } from '../src/modules/media/cloudinary.service';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  createFullDatabase,
+  FULL_PG_ENABLED,
+  type FullDatabase,
+} from './support/full-postgres';
+import { createFullApp } from './support/full-app';
+import { createFixtureCloud } from './support/fixture-cloud';
+import {
+  ACTOR_A as A,
+  ACTOR_B as B,
+  createActors,
+} from './support/full-actors';
+const ROUTE = '/media/avatar',
+  PROFILE_ROUTE = '/profile/me/avatar',
+  COVER_ROUTE = '/profile/me/cover';
+const MAX_BYTES = 2 * 1024 * 1024,
+  MAX_COVER_BYTES = 5 * 1024 * 1024;
+const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
 
-const USER_ID = '00000000-0000-4000-8000-000000000001';
-const ROUTE = '/media/avatar';
-const PROFILE_ROUTE = '/profile/me/avatar';
-const COVER_ROUTE = '/profile/me/cover';
-const MAX_BYTES = 2 * 1024 * 1024;
-const MAX_COVER_BYTES = 5 * 1024 * 1024;
-const IMAGE = Buffer.from('89504e470d0a1a0a', 'hex');
-const SECURE_URL = 'https://res.cloudinary.com/example/image/upload/avatar.png';
-
-describe('Backend avatar and cover uploads', () => {
-  let app: INestApplication<App>;
-  const returning = jest.fn<
-    Promise<({ avatarUrl: string } | { id: string })[]>,
-    [unknown]
-  >();
-  const where = jest.fn<{ returning: typeof returning }, [SQL]>(() => ({
-    returning,
-  }));
-  const set = jest.fn<
-    { where: typeof where },
-    [{ avatarUrl?: string; coverUrl?: string; updatedAt: Date }]
-  >(() => ({ where }));
-  const update = jest.fn<{ set: typeof set }, [typeof users]>(() => ({ set }));
-  const uploadImage = jest.fn((_image: Buffer, publicId: string) =>
-    Promise.resolve({ publicId, secureUrl: SECURE_URL }),
-  );
-
-  beforeAll(async () => {
-    const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(DrizzleService)
-      .useValue({ db: { update } })
-      .overrideProvider(AuthSessionService)
-      .useValue({ verifyAccessToken: () => Promise.resolve({ sub: USER_ID }) })
-      .overrideProvider(CloudinaryService)
-      .useValue({ uploadImage })
-      .compile();
-    app = module.createNestApplication();
-    configureHttpApi(app);
-    await app.init();
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-  });
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    returning.mockResolvedValue([{ avatarUrl: SECURE_URL }]);
-  });
-  afterAll(async () => {
-    await app.close();
-    jest.restoreAllMocks();
-  });
-
-  function authenticatedUpload(route = ROUTE) {
-    return request(app.getHttpServer())
-      .post(route)
-      .set('Authorization', 'Bearer test-token');
-  }
-
-  it('requires a Bearer token before accepting a file', async () => {
-    await request(app.getHttpServer())
-      .post(ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(401);
-    expect(uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('accepts exactly 2 MiB, uses the authenticated owner, and wraps the response', async () => {
-    const image = Buffer.alloc(MAX_BYTES);
-    IMAGE.copy(image);
-    const response = await authenticatedUpload()
-      .attach('file', image, 'avatar.png')
-      .expect(201);
-    const publicId = uploadImage.mock.calls[0]?.[1];
-    expect(publicId).toMatch(
-      new RegExp(`^orange-social/avatars/${USER_ID}/[a-f0-9-]{36}$`),
-    );
-    expect(uploadImage).toHaveBeenCalledWith(image, publicId);
-    expect(response.body).toEqual({
-      success: true,
-      data: { publicId, secureUrl: SECURE_URL },
+// G5 replaces signature-only/provider SQL doubles with real decode and PG.
+(FULL_PG_ENABLED ? describe : describe.skip)(
+  'Backend avatar and cover uploads (actual local PG)',
+  () => {
+    let db: FullDatabase,
+      instance: Awaited<ReturnType<typeof createFullApp>>,
+      cloud: ReturnType<typeof createFixtureCloud>,
+      tokens: Record<string, string>;
+    beforeAll(async () => {
+      db = await createFullDatabase();
+      cloud = createFixtureCloud();
+      instance = await createFullApp(db, { cloud: cloud.provider });
+      tokens = await createActors(instance, db);
     });
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['avatar.jpg', 'ffd8ff'],
-    ['avatar.webp', '524946461000000057454250'],
-  ])('accepts the image signature for %s', async (filename, signature) => {
-    await authenticatedUpload()
-      .attach('file', Buffer.from(signature, 'hex'), filename)
-      .expect(201);
-  });
-
-  it('rejects missing files, multiple files, and extra fields', async () => {
-    await authenticatedUpload().expect(400);
-    await authenticatedUpload()
-      .field('userId', 'ignored')
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(400);
-    await authenticatedUpload()
-      .attach('file', IMAGE, 'avatar.png')
-      .attach('file', IMAGE, 'other.png')
-      .expect(400);
-    expect(uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('rejects non-image bytes despite the declared MIME type', async () => {
-    await authenticatedUpload()
-      .attach('file', Buffer.from('Not an image'), 'avatar.png')
-      .expect(415);
-    expect(uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('rejects oversized files before calling Cloudinary', async () => {
-    await authenticatedUpload()
-      .attach('file', Buffer.alloc(MAX_BYTES + 1), 'avatar.png')
-      .expect(413);
-    expect(uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('updates only the authenticated active user with the Cloudinary URL', async () => {
-    const response = await authenticatedUpload(PROFILE_ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(200);
-    expect(uploadImage).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledWith(users);
-    expect(set.mock.calls[0][0].avatarUrl).toBe(SECURE_URL);
-    expect(set.mock.calls[0][0].updatedAt).toBeInstanceOf(Date);
-    const filter = new PgDialect().sqlToQuery(where.mock.calls[0][0]);
-    expect(filter.sql).toBe(
-      '("users"."id" = $1 and "users"."deleted_at" is null)',
-    );
-    expect(filter.params).toEqual([USER_ID]);
-    expect(returning).toHaveBeenCalledWith({ avatarUrl: users.avatarUrl });
-    expect(response.body).toEqual({
-      success: true,
-      data: { avatarUrl: SECURE_URL },
+    afterAll(async () => {
+      try {
+        if (instance) await instance.app.close();
+      } finally {
+        if (db) await db.close();
+      }
     });
-  });
-
-  it('does not upload or write when the profile request has no token or injects a URL', async () => {
-    await request(app.getHttpServer())
-      .post(PROFILE_ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(401);
-    await authenticatedUpload(PROFILE_ROUTE)
-      .field('avatarUrl', 'https://example.org/not-the-uploaded-image.png')
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(400);
-    expect(uploadImage).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('does not change the stored avatar if Cloudinary fails', async () => {
-    uploadImage.mockRejectedValueOnce(new BadGatewayException());
-    await authenticatedUpload(PROFILE_ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(502);
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('does not report success when the DB write fails or no active user remains', async () => {
-    returning.mockRejectedValueOnce(new Error('test write failure'));
-    await authenticatedUpload(PROFILE_ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(500);
-    returning.mockResolvedValueOnce([]);
-    await authenticatedUpload(PROFILE_ROUTE)
-      .attach('file', IMAGE, 'avatar.png')
-      .expect(404);
-  });
-
-  it('accepts a 5 MiB cover and updates only the authenticated active user', async () => {
-    const image = Buffer.alloc(MAX_COVER_BYTES);
-    IMAGE.copy(image);
-    returning.mockResolvedValueOnce([{ id: USER_ID }]);
-
-    const response = await authenticatedUpload(COVER_ROUTE)
-      .attach('file', image, 'cover.png')
-      .expect(200);
-
-    const publicId = uploadImage.mock.calls[0]?.[1];
-    expect(publicId).toMatch(
-      new RegExp(`^orange-social/covers/${USER_ID}/[a-f0-9-]{36}$`),
-    );
-    expect(uploadImage).toHaveBeenCalledWith(image, publicId);
-    expect(update).toHaveBeenCalledWith(users);
-    expect(set.mock.calls[0][0]).toEqual({
-      coverUrl: SECURE_URL,
-      updatedAt: expect.any(Date) as Date,
+    beforeEach(async () => {
+      jest.restoreAllMocks();
+      cloud.objects.clear();
+      cloud.calls.length = 0;
+      await db.client`TRUNCATE media_assets CASCADE`;
+      await db.client`UPDATE users SET avatar_url=null,cover_url=null,deleted_at=null`;
     });
-    const filter = new PgDialect().sqlToQuery(where.mock.calls[0][0]);
-    expect(filter.sql).toBe(
-      '("users"."id" = $1 and "users"."deleted_at" is null)',
-    );
-    expect(filter.params).toEqual([USER_ID]);
-    expect(response.body).toEqual({
-      success: true,
-      data: { coverUrl: SECURE_URL },
+    const authenticatedUpload = (route = ROUTE) =>
+      request(instance.app.getHttpServer())
+        .post(route)
+        .set('Authorization', `Bearer ${tokens[A]}`);
+    const padded = (size: number) => {
+      const image = Buffer.alloc(size);
+      IMAGE.copy(image);
+      return image;
+    };
+    const user = async (id = A) =>
+      (
+        await db.client`SELECT avatar_url,cover_url FROM users WHERE id=${id}`
+      )[0];
+    it('requires a Bearer token before accepting a file', async () => {
+      await request(instance.app.getHttpServer())
+        .post(ROUTE)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(401);
+      expect(cloud.calls).toHaveLength(0);
     });
-  });
-
-  it('rejects unauthenticated and invalid cover uploads before calling Cloudinary', async () => {
-    await request(app.getHttpServer())
-      .post(COVER_ROUTE)
-      .attach('file', IMAGE, 'cover.png')
-      .expect(401);
-    await authenticatedUpload(COVER_ROUTE).expect(400);
-    await authenticatedUpload(COVER_ROUTE)
-      .field('coverUrl', 'https://example.org/extra.png')
-      .attach('file', IMAGE, 'cover.png')
-      .expect(400);
-    await authenticatedUpload(COVER_ROUTE)
-      .attach('file', Buffer.from('Not an image'), 'cover.png')
-      .expect(415);
-    await authenticatedUpload(COVER_ROUTE)
-      .attach('file', Buffer.alloc(MAX_COVER_BYTES + 1), 'cover.png')
-      .expect(413);
-    expect(uploadImage).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('keeps the existing cover if Cloudinary fails', async () => {
-    uploadImage.mockRejectedValueOnce(new BadGatewayException());
-    await authenticatedUpload(COVER_ROUTE)
-      .attach('file', IMAGE, 'cover.png')
-      .expect(502);
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('does not return success when no active profile was updated', async () => {
-    returning.mockResolvedValueOnce([]);
-    await authenticatedUpload(COVER_ROUTE)
-      .attach('file', IMAGE, 'cover.png')
-      .expect(404);
-  });
-});
+    it('accepts exactly 2 MiB, uses authenticated owner, and wraps response without attaching', async () => {
+      const image = padded(MAX_BYTES);
+      const r = await authenticatedUpload()
+        .attach('file', image, 'avatar.png')
+        .expect(201);
+      const response = r.body as {
+        success: boolean;
+        data: { publicId: string; secureUrl: string };
+      };
+      expect(response.success).toBe(true);
+      expect(response.data.publicId).toContain(`orange-social/managed/${A}/`);
+      expect(response.data.secureUrl).toContain('fixture.invalid/upload/');
+      const [row] =
+        await db.client`SELECT owner_id,state,purpose,bytes FROM media_assets`;
+      expect(row).toMatchObject({
+        owner_id: A,
+        state: 'uploaded',
+        purpose: 'avatar',
+        bytes: MAX_BYTES,
+      });
+      expect((await user()).avatar_url).toBeNull();
+      expect((await user(B)).avatar_url).toBeNull();
+    });
+    it.each(['jpg', 'webp'])(
+      'decodes a complete supported %s image',
+      async (extension) => {
+        await authenticatedUpload()
+          .attach(
+            'file',
+            readFileSync(resolve(__dirname, `fixtures/managed.${extension}`)),
+            `avatar.${extension}`,
+          )
+          .expect(201);
+      },
+    );
+    it('rejects missing files, multiple files, and extra fields', async () => {
+      await authenticatedUpload().expect(400);
+      await authenticatedUpload()
+        .field('userId', B)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(400);
+      await authenticatedUpload()
+        .attach('file', IMAGE, 'avatar.png')
+        .attach('file', IMAGE, 'other.png')
+        .expect(400);
+      expect(cloud.calls).toHaveLength(0);
+    });
+    it('rejects non-image and truncated signature bytes despite declared MIME', async () => {
+      for (const bytes of [Buffer.from('Not an image'), IMAGE.subarray(0, 8)])
+        await authenticatedUpload()
+          .attach('file', bytes, {
+            filename: 'avatar.png',
+            contentType: 'image/png',
+          })
+          .expect(415);
+      expect(cloud.calls).toHaveLength(0);
+    });
+    it('rejects oversized files before calling provider', async () => {
+      await authenticatedUpload()
+        .attach('file', Buffer.alloc(MAX_BYTES + 1), 'avatar.png')
+        .expect(413);
+      expect(cloud.calls).toHaveLength(0);
+    });
+    it('updates only authenticated active user and attaches the returned provider URL', async () => {
+      const r = await authenticatedUpload(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(200);
+      expect((await user()).avatar_url).toBe(
+        (r.body as { data: { avatarUrl: string } }).data.avatarUrl,
+      );
+      expect((await user(B)).avatar_url).toBeNull();
+      const [asset] =
+        await db.client`SELECT owner_id,state,purpose,parent_id FROM media_assets`;
+      expect(asset).toMatchObject({
+        owner_id: A,
+        state: 'attached',
+        purpose: 'avatar',
+        parent_id: A,
+      });
+    });
+    it('does not upload or write when profile request has no token or injects a URL', async () => {
+      await request(instance.app.getHttpServer())
+        .post(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(401);
+      await authenticatedUpload(PROFILE_ROUTE)
+        .field('avatarUrl', 'https://example.org/forged.png')
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(400);
+      expect(cloud.calls).toHaveLength(0);
+      expect((await user()).avatar_url).toBeNull();
+    });
+    it('does not change stored avatar if provider fails and queues reserved asset for cleanup', async () => {
+      jest
+        .spyOn(cloud.provider, 'uploadManaged')
+        .mockRejectedValueOnce(new BadGatewayException());
+      await authenticatedUpload(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(502);
+      expect((await user()).avatar_url).toBeNull();
+      const [asset] =
+        await db.client`SELECT state,error_code FROM media_assets`;
+      expect(asset).toMatchObject({
+        state: 'queued',
+        error_code: 'PROVIDER_UPLOAD_FAILED',
+      });
+    });
+    it('does not report success when DB write fails or no active user remains', async () => {
+      await db.client.unsafe(
+        "CREATE FUNCTION qa_fail_profile() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA forced rollback'; END $$",
+      );
+      await db.client.unsafe(
+        'CREATE TRIGGER qa_fail_profile BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION qa_fail_profile()',
+      );
+      try {
+        await authenticatedUpload(PROFILE_ROUTE)
+          .attach('file', IMAGE, 'avatar.png')
+          .expect(500);
+      } finally {
+        await db.client.unsafe('DROP TRIGGER qa_fail_profile ON users');
+        await db.client.unsafe('DROP FUNCTION qa_fail_profile()');
+      }
+      expect((await user()).avatar_url).toBeNull();
+      await db.client`UPDATE users SET deleted_at=clock_timestamp() WHERE id=${A}`;
+      await authenticatedUpload(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'avatar.png')
+        .expect(401);
+    });
+    it('accepts a 5 MiB cover and updates only authenticated active user', async () => {
+      const r = await authenticatedUpload(COVER_ROUTE)
+        .attach('file', padded(MAX_COVER_BYTES), 'cover.png')
+        .expect(200);
+      expect((await user()).cover_url).toBe(
+        (r.body as { data: { coverUrl: string } }).data.coverUrl,
+      );
+      expect((await user(B)).cover_url).toBeNull();
+      const [asset] =
+        await db.client`SELECT owner_id,state,purpose,bytes FROM media_assets`;
+      expect(asset).toMatchObject({
+        owner_id: A,
+        state: 'attached',
+        purpose: 'cover',
+        bytes: MAX_COVER_BYTES,
+      });
+    });
+    it('rejects unauthenticated and invalid cover uploads before provider', async () => {
+      await request(instance.app.getHttpServer())
+        .post(COVER_ROUTE)
+        .attach('file', IMAGE, 'cover.png')
+        .expect(401);
+      await authenticatedUpload(COVER_ROUTE).expect(400);
+      await authenticatedUpload(COVER_ROUTE)
+        .field('coverUrl', 'https://example.org/forged.png')
+        .attach('file', IMAGE, 'cover.png')
+        .expect(400);
+      await authenticatedUpload(COVER_ROUTE)
+        .attach('file', Buffer.from('Not an image'), 'cover.png')
+        .expect(415);
+      await authenticatedUpload(COVER_ROUTE)
+        .attach('file', Buffer.alloc(MAX_COVER_BYTES + 1), 'cover.png')
+        .expect(413);
+      expect(cloud.calls).toHaveLength(0);
+    });
+    it('keeps existing cover if provider fails', async () => {
+      await db.client`UPDATE users SET cover_url='https://legacy.example/cover.png' WHERE id=${A}`;
+      jest
+        .spyOn(cloud.provider, 'uploadManaged')
+        .mockRejectedValueOnce(new BadGatewayException());
+      await authenticatedUpload(COVER_ROUTE)
+        .attach('file', IMAGE, 'cover.png')
+        .expect(502);
+      expect((await user()).cover_url).toBe('https://legacy.example/cover.png');
+    });
+    it('does not return success when active profile disappears during provider upload', async () => {
+      const original = cloud.provider.uploadManaged;
+      jest
+        .spyOn(cloud.provider, 'uploadManaged')
+        .mockImplementationOnce(async (...args) => {
+          const result = await original(...args);
+          await db.client`UPDATE users SET deleted_at=clock_timestamp() WHERE id=${A}`;
+          return result;
+        });
+      await authenticatedUpload(COVER_ROUTE)
+        .attach('file', IMAGE, 'cover.png')
+        .expect(404);
+      expect((await user()).cover_url).toBeNull();
+    });
+    it('replaces/deletes profiles atomically and preserves unknown legacy provider assets', async () => {
+      await db.client`UPDATE users SET avatar_url='https://legacy.example/avatar.png' WHERE id=${A}`;
+      await authenticatedUpload(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'first.png')
+        .expect(200);
+      await authenticatedUpload(PROFILE_ROUTE)
+        .attach('file', IMAGE, 'second.png')
+        .expect(200);
+      let rows = await db.client<
+        { state: string }[]
+      >`SELECT state FROM media_assets ORDER BY created_at`;
+      expect(rows.map((r) => r.state)).toEqual(['queued', 'attached']);
+      await request(instance.app.getHttpServer())
+        .delete(PROFILE_ROUTE)
+        .set('Authorization', `Bearer ${tokens[A]}`)
+        .expect(200);
+      expect((await user()).avatar_url).toBeNull();
+      rows = await db.client<
+        { state: string }[]
+      >`SELECT state FROM media_assets`;
+      expect(rows.every((r) => r.state === 'queued')).toBe(true);
+      expect(cloud.calls.filter((c) => c.operation === 'destroy')).toHaveLength(
+        0,
+      );
+    });
+  },
+);

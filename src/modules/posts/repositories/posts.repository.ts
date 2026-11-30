@@ -1,8 +1,9 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
+import { ManagedMediaService } from '../../media/managed-media.service';
 import {
   Injectable,
   NotFoundException,
-  NotImplementedException,
+  BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import {
   and,
@@ -16,6 +17,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import type { UpdatePostDto } from '../dto/update-post.dto';
 import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../../common/types/page';
 import { DrizzleService } from '../../../database/drizzle.service';
@@ -51,7 +53,7 @@ const MEDIA_COLUMNS = {
 type NewPostMedia = Pick<
   typeof postMedia.$inferInsert,
   'type' | 'url' | 'storageKey'
->;
+> & { id?: string };
 type PostWithAuthor = {
   post: typeof posts.$inferSelect;
   author: PostRecord['author'];
@@ -60,7 +62,10 @@ type PostWithAuthor = {
 
 @Injectable()
 export class PostsRepository {
-  constructor(private readonly drizzle: DrizzleService) {}
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly managed: ManagedMediaService,
+  ) {}
 
   private friendshipPredicate(viewerId: string) {
     return exists(
@@ -76,7 +81,7 @@ export class PostsRepository {
     );
   }
 
-  private buildVisibilityPredicate(viewerId: string) {
+  buildVisibilityPredicate(viewerId: string) {
     return and(
       isNull(posts.groupId),
       isNull(posts.deletedAt),
@@ -102,6 +107,27 @@ export class PostsRepository {
     postId: string,
     lock: 'update' | 'share',
   ) {
+    const [initial] = await tx
+      .select({ authorId: posts.authorId })
+      .from(posts)
+      .where(eq(posts.id, postId));
+    if (!initial) return undefined;
+    // Same ordered row locks as FriendsRepository.lockPair, BEFORE post locks.
+    const pair = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          inArray(users.id, [viewerId, initial.authorId]),
+          isNull(users.deletedAt),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .for('no key update');
+    if (
+      pair.length !== new Set([viewerId.toLowerCase(), initial.authorId]).size
+    )
+      return undefined;
     const [post] = await tx
       .select({
         id: posts.id,
@@ -120,19 +146,100 @@ export class PostsRepository {
     authorId: string,
     content: string | null,
     files: NewPostMedia[],
+    privacy: 'public' | 'friends' | 'only_me' = 'public',
+    assetIds: string[] = [],
+    requestId?: string,
+    fingerprint?: string,
   ): Promise<PostRecord> {
     return this.drizzle.db.transaction(async (tx) => {
       const [author] = await tx
         .select(AUTHOR_COLUMNS)
         .from(users)
         .where(and(eq(users.id, authorId), isNull(users.deletedAt)))
-        .for('share');
+        .for('no key update');
       if (!author) throw new NotFoundException('Không tìm thấy tác giả.');
 
+      if (requestId) {
+        const [existing] = await tx
+          .select()
+          .from(posts)
+          .where(eq(posts.id, requestId));
+        if (existing) {
+          if (
+            existing.authorId !== authorId ||
+            existing.createFingerprint !== fingerprint ||
+            existing.deletedAt
+          )
+            throw new ConflictException('Mã đăng bài đã được dùng.');
+          const media = await tx
+            .select(MEDIA_COLUMNS)
+            .from(postMedia)
+            .where(eq(postMedia.postId, existing.id))
+            .orderBy(asc(postMedia.position));
+          return { ...existing, author, media };
+        }
+      }
       const [post] = await tx
         .insert(posts)
-        .values({ authorId, content, privacy: 'public' })
+        .values({
+          id: requestId,
+          authorId,
+          content,
+          privacy,
+          createFingerprint: fingerprint,
+        })
         .returning();
+      const ids = [
+        ...files.flatMap((file) => (file.id ? [file.id] : [])),
+        ...assetIds,
+      ].map((id) => id.toLowerCase());
+      if (new Set(ids).size !== ids.length)
+        throw new BadRequestException('Asset bị lặp.');
+      const claimed = new Map<
+        string,
+        Awaited<ReturnType<ManagedMediaService['claim']>>
+      >();
+      // Acquire asset locks in global ID order, but preserve the requested display order.
+      for (const id of [...ids].sort())
+        claimed.set(
+          id,
+          await this.managed.claim(tx, authorId, id, 'post', post.id),
+        );
+      const fromAsset = (id: string): NewPostMedia => {
+        const asset = claimed.get(id.toLowerCase());
+        if (!asset) throw new BadRequestException('Asset không khả dụng.');
+        return {
+          id: asset.id,
+          type: asset.type,
+          url: `/media/assets/${asset.id}/content`,
+          storageKey: asset.storageKey,
+        };
+      };
+      files = [
+        ...files.map((file) => (file.id ? fromAsset(file.id) : file)),
+        ...assetIds.map(fromAsset),
+      ];
+      if (
+        files.length > 5 ||
+        files.filter((f) => f.type === 'image').length > 4 ||
+        files.filter((f) => f.type === 'video').length > 1
+      )
+        throw new BadRequestException('Tối đa 4 ảnh + 1 video.');
+      const assets = files.length
+        ? await tx
+            .select({
+              bytes: sql<number>`sum(${sql.identifier('bytes')})::int`,
+            })
+            .from(sql`media_assets`)
+            .where(
+              inArray(
+                sql`id`,
+                files.flatMap((f) => (f.id ? [f.id] : [])),
+              ),
+            )
+        : [];
+      if ((assets[0]?.bytes ?? 0) > 20 * 1024 * 1024)
+        throw new BadRequestException('Tổng media tối đa 20 MiB.');
       const media = files.length
         ? await tx
             .insert(postMedia)
@@ -189,7 +296,7 @@ export class PostsRepository {
           eq(anchor.id, cursor),
           eq(anchor.authorId, authorId),
           isNull(anchor.groupId),
-          scope === 'public' ? eq(anchor.privacy, 'public') : undefined,
+          undefined,
         )
       : undefined;
     const rows = await this.drizzle.db
@@ -207,7 +314,7 @@ export class PostsRepository {
           isNull(posts.groupId),
           isNull(posts.deletedAt),
           isNull(users.deletedAt),
-          scope === 'public' ? eq(posts.privacy, 'public') : undefined,
+          this.buildVisibilityPredicate(viewerId),
           anchorFilter
             ? sql`(${posts.createdAt}, ${posts.id}) < (
                 select ${anchor.createdAt}, ${anchor.id} from ${posts} as ${sql.identifier('anchor')}
@@ -275,13 +382,193 @@ export class PostsRepository {
     return post;
   }
 
-  softDeleteOwnPost(_userId: string, _postId: string): Promise<boolean> {
-    throw new NotImplementedException('Post soft deletion is not implemented.');
+  async updateOwnPost(userId: string, postId: string, dto: UpdatePostDto) {
+    await this.drizzle.db.transaction(async (tx) => {
+      const post = await this.lockVisiblePost(tx, userId, postId, 'update');
+      if (!post || post.authorId !== userId.toLowerCase())
+        throw new NotFoundException('Không tìm thấy bài viết.');
+      const [current] = await tx
+        .select()
+        .from(posts)
+        .where(eq(posts.id, postId));
+      if (current.revision !== dto.revision)
+        throw new ConflictException('Bài viết đã thay đổi. Vui lòng tải lại.');
+      if (
+        dto.content === undefined &&
+        dto.privacy === undefined &&
+        dto.mediaIds === undefined &&
+        dto.assetIds === undefined &&
+        dto.mediaOrder === undefined
+      )
+        throw new BadRequestException('Không có thay đổi.');
+      const media = await tx
+        .select()
+        .from(postMedia)
+        .where(eq(postMedia.postId, postId));
+      const retained =
+        dto.mediaIds === undefined
+          ? media
+          : media.filter((m) => dto.mediaIds?.includes(m.id));
+      if (dto.mediaIds?.some((id) => !media.some((m) => m.id === id)))
+        throw new BadRequestException('Media không thuộc bài.');
+      const additions = [] as typeof media;
+      for (const id of [...(dto.assetIds ?? [])].sort()) {
+        const asset = await this.managed.claim(tx, userId, id, 'post', postId);
+        if (media.some((m) => m.id === id))
+          throw new BadRequestException('Asset đã gắn.');
+        additions.push({
+          id,
+          type: asset.type,
+          url: `/media/assets/${id}/content`,
+          storageKey: asset.storageKey,
+          postId,
+          position: 0,
+          createdAt: new Date(),
+        });
+      }
+      if (
+        additions.length &&
+        retained.some((m) => !m.url.startsWith('/media/assets/'))
+      )
+        throw new ConflictException(
+          'Không xác minh được dung lượng media cũ. Vui lòng tải lại media qua luồng quản lý.',
+        );
+      const desired = [...retained, ...additions];
+      const order = dto.mediaOrder ?? [
+        ...(dto.mediaIds ?? retained.map((m) => m.id)),
+        ...(dto.assetIds ?? []),
+      ];
+      if (
+        order.length !== desired.length ||
+        new Set(order).size !== order.length ||
+        order.some((id) => !desired.some((m) => m.id === id))
+      )
+        throw new BadRequestException('Thứ tự media không hợp lệ.');
+      const final = order.map(
+        (id) => desired.find((m) => m.id === id) as (typeof media)[number],
+      );
+      if (
+        final.length > 5 ||
+        final.filter((m) => m.type === 'image').length > 4 ||
+        final.filter((m) => m.type === 'video').length > 1
+      )
+        throw new BadRequestException('Tối đa 4 ảnh và 1 video.');
+      const bytes = await tx.execute<{ bytes: number }>(
+        sql`select coalesce(sum(bytes),0)::int as bytes from media_assets where ${inArray(
+          sql`id`,
+          final.map((m) => m.id),
+        )}`,
+      );
+      if (bytes[0].bytes > 20 * 1024 * 1024)
+        throw new BadRequestException('Tổng media tối đa 20 MiB.');
+      const content =
+        dto.content === undefined
+          ? current.content
+          : dto.content.trim() || null;
+      if (!content && !final.length)
+        throw new BadRequestException('Bài viết phải có nội dung hoặc media.');
+      if (
+        (dto.privacy ?? current.privacy) !== 'public' &&
+        final.some((m) => !m.url.startsWith('/media/assets/'))
+      )
+        throw new ConflictException(
+          'Media public cũ cần tải lại qua luồng bảo vệ.',
+        );
+      if (
+        dto.mediaIds !== undefined ||
+        dto.assetIds !== undefined ||
+        dto.mediaOrder !== undefined
+      ) {
+        await tx.delete(postMedia).where(eq(postMedia.postId, postId));
+        if (final.length)
+          await tx
+            .insert(postMedia)
+            .values(final.map((m, position) => ({ ...m, position })));
+        await this.managed.detach(
+          tx,
+          media
+            .filter((m) => !retained.some((r) => r.id === m.id))
+            .map((m) => m.id),
+        );
+      }
+      await tx
+        .update(posts)
+        .set({
+          content,
+          privacy: dto.privacy ?? current.privacy,
+          revision: current.revision + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(posts.id, postId));
+    });
   }
 
-  listVisibleByIds(_viewerId: string, _ids: string[]): Promise<PostRecord[]> {
-    throw new NotImplementedException(
-      'Visible post batch query is not implemented.',
+  async softDeleteOwnPost(userId: string, postId: string): Promise<boolean> {
+    return this.drizzle.db.transaction(async (tx) => {
+      await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('no key update');
+      const [post] = await tx
+        .select()
+        .from(posts)
+        .where(
+          and(
+            eq(posts.id, postId),
+            eq(posts.authorId, userId),
+            isNull(posts.groupId),
+          ),
+        )
+        .for('update');
+      if (!post) return false;
+      if (!post.deletedAt) {
+        const media = await tx
+          .delete(postMedia)
+          .where(eq(postMedia.postId, postId))
+          .returning({ id: postMedia.id });
+        await this.managed.detach(
+          tx,
+          media.map((m) => m.id),
+        );
+        await tx
+          .update(posts)
+          .set({
+            deletedAt: new Date(),
+            revision: post.revision + 1,
+            updatedAt: new Date(),
+          })
+          .where(eq(posts.id, postId));
+      }
+      return true;
+    });
+  }
+
+  async listVisibleByIds(
+    viewerId: string,
+    ids: string[],
+  ): Promise<PostRecord[]> {
+    if (!ids.length) return [];
+    const rows = await this.drizzle.db
+      .select({
+        post: posts,
+        author: AUTHOR_COLUMNS,
+        currentUserReaction: postReactions.type,
+      })
+      .from(posts)
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .leftJoin(postReactions, this.viewerReaction(viewerId))
+      .where(
+        and(
+          inArray(posts.id, [...new Set(ids)].slice(0, 500)),
+          this.buildVisibilityPredicate(viewerId),
+        ),
+      );
+    const byId = new Map(
+      (await this.attachMedia(rows)).map((post) => [post.id, post]),
+    );
+    return [...new Set(ids)].flatMap((id) =>
+      byId.has(id) ? [byId.get(id) as PostRecord] : [],
     );
   }
 

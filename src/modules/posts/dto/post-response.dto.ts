@@ -6,6 +6,7 @@ import type {
 } from '../types/post.types';
 
 export interface PostResponseDto {
+  revision?: number;
   id: string;
   author: UserSummary;
   content: string | null;

@@ -1,4 +1,5 @@
 /* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
+import { ManagedMediaService } from './managed-media.service';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -40,7 +41,10 @@ function hasImageSignature(buffer: Buffer): boolean {
 
 @Injectable()
 export class MediaService {
-  constructor(private readonly cloudinary: CloudinaryService) {}
+  constructor(
+    private readonly cloudinary: CloudinaryService,
+    private readonly managed: ManagedMediaService,
+  ) {}
 
   uploadAvatar(
     userId: string,
@@ -63,7 +67,7 @@ export class MediaService {
 
     let images = 0;
     let videos = 0;
-    const types = files.map((file) => {
+    files.forEach((file) => {
       if (hasImageSignature(file)) {
         if (file.length > MAX_COVER_BYTES) {
           throw new PayloadTooLargeException('Mỗi ảnh tối đa 5 MiB.');
@@ -84,48 +88,41 @@ export class MediaService {
     }
 
     const assets: {
+      id: string;
       type: 'image' | 'video';
       url: string;
       storageKey: string;
     }[] = [];
-    for (const [position, file] of files.entries()) {
-      const type = types[position];
-      const publicId = `orange-social/posts/${userId}/${randomUUID()}`;
-      const uploaded =
-        type === 'image'
-          ? await this.cloudinary.uploadImage(file, publicId)
-          : await this.cloudinary.uploadVideo(file, publicId);
+    for (const file of files) {
+      const asset = await this.managed.upload(
+        userId,
+        randomUUID(),
+        'post',
+        file,
+      );
       assets.push({
-        type,
-        url: uploaded.secureUrl,
-        storageKey: uploaded.publicId,
+        id: asset.id,
+        type: asset.type,
+        url: `/media/assets/${asset.id}/content`,
+        storageKey: asset.id,
       });
     }
     return assets;
   }
 
-  private uploadProfileImage(
+  private async uploadProfileImage(
     userId: string,
     image: Buffer | undefined,
     directory: 'avatars' | 'covers',
-    maxBytes: number,
+    _maxBytes: number,
   ) {
-    if (!image?.length) {
-      throw new BadRequestException('Vui lòng gửi ảnh trong trường file.');
-    }
-    if (image.length > maxBytes) {
-      throw new PayloadTooLargeException(
-        `Ảnh không được vượt quá ${maxBytes / (1024 * 1024)} MiB.`,
-      );
-    }
-    if (!hasImageSignature(image)) {
-      throw new UnsupportedMediaTypeException(
-        'Chỉ hỗ trợ ảnh JPEG, PNG, WebP.',
-      );
-    }
-
-    const publicId = `orange-social/${directory}/${userId}/${randomUUID()}`;
-    return this.cloudinary.uploadImage(image, publicId);
+    const id = randomUUID();
+    return this.managed.publicUpload(
+      userId,
+      id,
+      directory === 'avatars' ? 'avatar' : 'cover',
+      image,
+    );
   }
 
   createUploadSignature(

@@ -10,6 +10,7 @@ export interface PostAttachment {
 }
 
 export interface PostRecord {
+  revision?: number;
   id: string;
   author: UserSummary;
   content: string | null;

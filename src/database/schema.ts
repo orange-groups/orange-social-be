@@ -276,6 +276,9 @@ export const posts = pgTable(
       onDelete: 'cascade',
     }),
 
+    createFingerprint: text('create_fingerprint'),
+    revision: integer('revision').default(1).notNull(),
+
     content: text('content'),
 
     privacy: privacyEnum('privacy').default('public').notNull(),
@@ -422,6 +425,9 @@ export const comments = pgTable(
 
     depth: integer('depth').default(0).notNull(),
 
+    revision: integer('revision').default(1).notNull(),
+    replyToId: uuid('reply_to_id'),
+
     content: text('content').notNull(),
 
     reactionCount: integer('reaction_count').default(0).notNull(),
@@ -556,6 +562,9 @@ export const stories = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
 
+    createFingerprint: text('create_fingerprint'),
+    caption: text('caption'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     authorId: uuid('author_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -611,5 +620,56 @@ export const storyViews = pgTable(
     primaryKey({ columns: [t.storyId, t.viewerId] }),
 
     index('story_views_viewer_idx').on(t.viewerId),
+  ],
+);
+
+export const savedPosts = pgTable(
+  'saved_posts',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => posts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.postId] }),
+    index('saved_posts_user_created_idx').on(t.userId, t.createdAt, t.postId),
+  ],
+);
+
+export const mediaAssets = pgTable(
+  'media_assets',
+  {
+    id: uuid('id').primaryKey(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: text('purpose').notNull(),
+    type: mediaTypeEnum('type').notNull(),
+    state: text('state').notNull(),
+    storageKey: text('storage_key').notNull(),
+    providerUrl: text('provider_url'),
+    format: text('format').notNull(),
+    bytes: integer('bytes').notNull(),
+    digest: text('digest').notNull(),
+    parentId: uuid('parent_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    availableUntil: timestamp('available_until', {
+      withTimezone: true,
+    }).notNull(),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    attempts: integer('attempts').default(0).notNull(),
+    errorCode: text('error_code'),
+  },
+  (t) => [
+    index('media_assets_cleanup_idx').on(t.state, t.availableUntil),
+    index('media_assets_owner_created_idx').on(t.ownerId, t.createdAt),
   ],
 );

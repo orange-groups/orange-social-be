@@ -18,5 +18,5 @@ export interface AvatarResponseDto {
 }
 
 export interface CoverResponseDto {
-  coverUrl: string;
+  coverUrl: string | null;
 }

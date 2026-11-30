@@ -54,6 +54,7 @@ export class CloudinaryService {
       api_key: apiKey,
       api_secret: apiSecret,
       secure: true,
+      timeout: 15000,
     });
     this.isConfigured = true;
   }
@@ -115,6 +116,101 @@ export class CloudinaryService {
         fail();
       }
     });
+  }
+
+  uploadManaged(
+    file: Buffer,
+    publicId: string,
+    type: 'image' | 'video',
+    format: string,
+    restricted = true,
+  ) {
+    this.configureUpload();
+    return new Promise<{ publicId: string; secureUrl: string }>(
+      (resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          {
+            resource_type: type,
+            type: restricted ? 'authenticated' : 'upload',
+            public_id: publicId,
+            allowed_formats: [format],
+            overwrite: false,
+            timeout: 15000,
+          },
+          (error, result) => {
+            if (
+              error ||
+              !result ||
+              result.public_id !== publicId ||
+              result.resource_type !== type ||
+              result.type !== (restricted ? 'authenticated' : 'upload') ||
+              result.bytes !== file.length ||
+              !result.secure_url
+            )
+              return reject(
+                new BadGatewayException('Không xác minh được upload.'),
+              );
+            resolve({ publicId, secureUrl: result.secure_url });
+          },
+        );
+        stream.once('error', () => reject(new BadGatewayException()));
+        stream.end(file);
+      },
+    );
+  }
+  async readManaged(publicId: string, type: 'image' | 'video', format: string) {
+    this.configureUpload();
+    const url = cloudinary.url(publicId, {
+      resource_type: type,
+      type: 'authenticated',
+      sign_url: true,
+      secure: true,
+      format,
+    });
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
+      cache: 'no-store',
+    }).catch(() => {
+      throw new BadGatewayException();
+    });
+    if (!response.ok) throw new BadGatewayException('Không tải được media.');
+    const length = Number(response.headers.get('content-length'));
+    if (length > 20 * 1024 * 1024) throw new BadGatewayException();
+    if (!response.body) throw new BadGatewayException();
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > 20 * 1024 * 1024) throw new BadGatewayException();
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      await reader.cancel();
+    }
+    return Buffer.concat(chunks);
+  }
+  async destroyManaged(
+    publicId: string,
+    type: 'image' | 'video',
+    restricted = true,
+  ) {
+    this.configureUpload();
+    const result = (await cloudinary.uploader
+      .destroy(publicId, {
+        resource_type: type,
+        type: restricted ? 'authenticated' : 'upload',
+        invalidate: true,
+      })
+      .catch(() => {
+        throw new BadGatewayException();
+      })) as { result?: string };
+    if (result.result !== 'ok' && result.result !== 'not found')
+      throw new BadGatewayException();
   }
 
   signImageUpload(_params: SignedImageUploadParams): string {

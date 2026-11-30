@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   ParseUUIDPipe,
   Post,
   Query,
@@ -16,6 +17,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import type { AccessTokenPayload } from '../auth/auth-session.service';
 import { MAX_POST_FILES, MAX_POST_MEDIA_BYTES } from '../media/media.service';
+import { UpdatePostDto } from './dto/update-post.dto';
 import { CreatePostDto } from './dto/create-post.dto';
 import { ListOwnPostsDto, ListPostsDto } from './dto/list-posts.dto';
 import { PostsService } from './posts.service';
@@ -31,9 +33,9 @@ export class PostsController {
       limits: {
         fileSize: MAX_POST_MEDIA_BYTES + 1,
         files: MAX_POST_FILES,
-        fields: 1,
+        fields: 5,
         fieldSize: 24 * 1024,
-        parts: MAX_POST_FILES + 2,
+        parts: MAX_POST_FILES + 6,
       },
     }),
   )
@@ -71,6 +73,15 @@ export class PostsController {
     @Param('postId', ParseUUIDPipe) postId: string,
   ) {
     return this.posts.getVisiblePost(user.sub, postId);
+  }
+
+  @Patch(':postId')
+  update(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('postId', ParseUUIDPipe) postId: string,
+    @Body() dto: UpdatePostDto,
+  ) {
+    return this.posts.updatePost(user.sub, postId, dto);
   }
 
   @Delete(':postId')

@@ -1,4 +1,6 @@
 /* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
+import { randomUUID } from 'node:crypto';
+import { ManagedMediaService } from '../media/managed-media.service';
 import {
   BadRequestException,
   Injectable,
@@ -61,6 +63,7 @@ export class ProfileService {
     private readonly drizzle: DrizzleService,
     private readonly friends: FriendsService,
     private readonly media: MediaService,
+    private readonly managed: ManagedMediaService,
   ) {}
 
   async getMyProfile(userId: string): Promise<MyProfileResponseDto> {
@@ -154,30 +157,32 @@ export class ProfileService {
     userId: string,
     image: Buffer | undefined,
   ): Promise<AvatarResponseDto> {
-    const { secureUrl } = await this.media.uploadAvatar(userId, image);
-    const [profile] = await this.drizzle.db
-      .update(users)
-      .set({ avatarUrl: secureUrl, updatedAt: new Date() })
-      .where(and(eq(users.id, userId), isNull(users.deletedAt)))
-      .returning({ avatarUrl: users.avatarUrl });
-
-    if (!profile) throw new NotFoundException('Không tìm thấy hồ sơ.');
-    return profile;
+    const id = randomUUID();
+    await this.managed.upload(userId, id, 'avatar', image);
+    return (await this.managed.replaceProfile(
+      userId,
+      id,
+      'avatar',
+    )) as AvatarResponseDto;
   }
 
   async updateCover(
     userId: string,
     image: Buffer | undefined,
   ): Promise<CoverResponseDto> {
-    const { secureUrl: coverUrl } = await this.media.uploadCover(userId, image);
-    const [profile] = await this.drizzle.db
-      .update(users)
-      .set({ coverUrl, updatedAt: new Date() })
-      .where(activeProfile(userId))
-      .returning({ id: users.id });
-
-    if (!profile) throw new NotFoundException('Không tìm thấy hồ sơ.');
-    return { coverUrl };
+    const id = randomUUID();
+    await this.managed.upload(userId, id, 'cover', image);
+    return (await this.managed.replaceProfile(
+      userId,
+      id,
+      'cover',
+    )) as CoverResponseDto;
+  }
+  async removeCover(userId: string): Promise<CoverResponseDto> {
+    return (await this.managed.removeProfile(
+      userId,
+      'cover',
+    )) as CoverResponseDto;
   }
 
   completeAvatarUpload(
@@ -187,7 +192,10 @@ export class ProfileService {
     throw new NotImplementedException('Avatar completion is not implemented.');
   }
 
-  removeAvatar(_userId: string): Promise<AvatarResponseDto> {
-    throw new NotImplementedException('Avatar removal is not implemented.');
+  async removeAvatar(userId: string): Promise<AvatarResponseDto> {
+    return (await this.managed.removeProfile(
+      userId,
+      'avatar',
+    )) as AvatarResponseDto;
   }
 }

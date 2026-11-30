@@ -3,17 +3,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import type { Page } from '../../common/types/page';
 import { DrizzleService } from '../../database/drizzle.service';
 import { comments, posts, users } from '../../database/schema';
+import type { DatabaseTransaction } from '../../database/types/transaction';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PostsService } from '../posts/posts.service';
 import type {
   CreatePostCommentDto,
   ListPostCommentsDto,
-  PostCommentResponse,
+  UpdatePostCommentDto,
 } from './dto/post-comment.dto';
 
 const AUTHOR = {
@@ -22,12 +22,7 @@ const AUTHOR = {
   fullName: users.fullName,
   avatarUrl: users.avatarUrl,
 };
-const COMMENT = {
-  id: comments.id,
-  content: comments.content,
-  createdAt: comments.createdAt,
-};
-
+type CommentRow = typeof comments.$inferSelect;
 @Injectable()
 export class CommentsService {
   constructor(
@@ -36,119 +31,335 @@ export class CommentsService {
     private readonly notifications: NotificationsService,
   ) {}
 
+  private async responses(
+    tx: DatabaseTransaction,
+    rows: CommentRow[],
+    viewer: string,
+    postOwner: string,
+  ) {
+    if (!rows.length) return [];
+    const targetIds = [
+      ...new Set(rows.flatMap((row) => (row.replyToId ? [row.replyToId] : []))),
+    ];
+    const targets = targetIds.length
+      ? await tx
+          .select()
+          .from(comments)
+          .where(
+            and(inArray(comments.id, targetIds), isNull(comments.deletedAt)),
+          )
+      : [];
+    const authorIds = [
+      ...new Set([
+        ...rows.map((row) => row.authorId),
+        ...targets.map((row) => row.authorId),
+      ]),
+    ];
+    const authors = await tx
+      .select(AUTHOR)
+      .from(users)
+      .where(and(inArray(users.id, authorIds), isNull(users.deletedAt)));
+    const authorMap = new Map(authors.map((author) => [author.id, author]));
+    const targetMap = new Map(
+      targets.map((target) => [
+        target.id,
+        authorMap.get(target.authorId) ?? null,
+      ]),
+    );
+    const counts = await tx
+      .select({ id: comments.parentId, value: sql<number>`count(*)::int` })
+      .from(comments)
+      .where(
+        and(
+          inArray(
+            comments.parentId,
+            rows.map((row) => row.id),
+          ),
+          isNull(comments.deletedAt),
+        ),
+      )
+      .groupBy(comments.parentId);
+    const countMap = new Map(counts.map((count) => [count.id, count.value]));
+    return rows.map((row) => {
+      const author = authorMap.get(row.authorId);
+      const deleted = !!row.deletedAt || !author;
+      return {
+        id: row.id,
+        author: deleted ? null : author,
+        content: deleted ? null : row.content,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+        revision: row.revision,
+        parentId: row.parentId,
+        replyToId: row.replyToId,
+        replyTo: row.replyToId ? (targetMap.get(row.replyToId) ?? null) : null,
+        deleted,
+        replyCount: countMap.get(row.id) ?? 0,
+        permissions: {
+          canEdit: !deleted && row.authorId === viewer,
+          canDelete:
+            !deleted && (row.authorId === viewer || postOwner === viewer),
+        },
+      };
+    });
+  }
+  private async response(
+    tx: DatabaseTransaction,
+    row: CommentRow,
+    viewer: string,
+    postOwner: string,
+  ) {
+    return (await this.responses(tx, [row], viewer, postOwner))[0];
+  }
+
   async list(
     userId: string,
     postId: string,
-    { limit, cursor }: ListPostCommentsDto,
-  ): Promise<Page<PostCommentResponse>> {
+    query: ListPostCommentsDto,
+    rootId?: string,
+  ) {
     return this.drizzle.db.transaction(async (tx) => {
-      await this.postsService.lockVisiblePost(tx, userId, postId, 'share');
+      const post = await this.postsService.lockVisiblePost(
+        tx,
+        userId,
+        postId,
+        'share',
+      );
+      if (rootId) {
+        const [root] = await tx
+          .select()
+          .from(comments)
+          .where(
+            and(
+              eq(comments.id, rootId),
+              eq(comments.postId, postId),
+              isNull(comments.parentId),
+            ),
+          );
+        if (!root) throw new NotFoundException('Không tìm thấy thread.');
+      }
       const anchor = alias(comments, 'anchor');
+      if (query.cursor) {
+        const [valid] = await tx
+          .select({ id: comments.id })
+          .from(comments)
+          .where(
+            and(
+              eq(comments.id, query.cursor),
+              eq(comments.postId, postId),
+              rootId
+                ? eq(comments.parentId, rootId)
+                : isNull(comments.parentId),
+            ),
+          );
+        if (!valid) throw new ConflictException('Cursor không thuộc thread.');
+      }
       const rows = await tx
-        .select({ ...COMMENT, author: AUTHOR })
+        .select()
         .from(comments)
-        .innerJoin(users, eq(comments.authorId, users.id))
         .where(
           and(
             eq(comments.postId, postId),
-            isNull(comments.parentId),
-            isNull(comments.deletedAt),
-            isNull(users.deletedAt),
-            cursor
-              ? sql`(${comments.createdAt}, ${comments.id}) < (
-            select ${anchor.createdAt}, ${anchor.id} from ${comments} as ${sql.identifier('anchor')}
-            where ${anchor.id} = ${cursor} and ${anchor.postId} = ${postId} and ${anchor.parentId} is null
-          )`
+            rootId ? eq(comments.parentId, rootId) : isNull(comments.parentId),
+            rootId
+              ? isNull(comments.deletedAt)
+              : or(
+                  isNull(comments.deletedAt),
+                  sql`exists (select 1 from comments child where child.parent_id = ${comments.id} and child.deleted_at is null)`,
+                ),
+            query.cursor
+              ? sql`(${comments.createdAt},${comments.id}) ${rootId ? sql`>` : sql`<`} (select ${anchor.createdAt},${anchor.id} from ${comments} as ${sql.identifier('anchor')} where ${anchor.id}=${query.cursor})`
               : undefined,
           ),
         )
-        .orderBy(desc(comments.createdAt), desc(comments.id))
-        .limit(limit + 1);
-      const items = rows.slice(0, limit).map((comment) => ({
-        ...comment,
-        createdAt: comment.createdAt.toISOString(),
-      }));
-      const hasMore = rows.length > limit;
+        .orderBy(
+          rootId ? asc(comments.createdAt) : desc(comments.createdAt),
+          rootId ? asc(comments.id) : desc(comments.id),
+        )
+        .limit(query.limit + 1);
+      const page = rows.slice(0, query.limit);
       return {
-        items,
-        hasMore,
-        nextCursor: hasMore ? (items.at(-1)?.id ?? null) : null,
+        items: await this.responses(tx, page, userId, post.authorId),
+        hasMore: rows.length > query.limit,
+        nextCursor:
+          rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
       };
     });
   }
 
-  async create(
-    userId: string,
-    postId: string,
-    { requestId, content }: CreatePostCommentDto,
-  ) {
+  async create(userId: string, postId: string, dto: CreatePostCommentDto) {
     const result = await this.drizzle.db.transaction(async (tx) => {
       const post = await this.postsService.lockVisiblePost(tx, userId, postId);
-      const [author] = await tx
-        .select(AUTHOR)
-        .from(users)
-        .where(and(eq(users.id, userId), isNull(users.deletedAt)));
-      if (!author) throw new NotFoundException('Không tìm thấy người dùng.');
-
-      const [inserted] = await tx
-        .insert(comments)
-        .values({ id: requestId, postId: post.id, authorId: userId, content })
-        .onConflictDoNothing({ target: comments.id })
-        .returning(COMMENT);
-      if (!inserted) {
-        const [existing] = await tx
-          .select(COMMENT)
+      const [existing] = await tx
+        .select()
+        .from(comments)
+        .where(eq(comments.id, dto.requestId));
+      if (existing) {
+        if (
+          existing.authorId !== userId ||
+          existing.postId !== postId ||
+          existing.content !== dto.content ||
+          (existing.replyToId ?? null) !== (dto.replyToId ?? null) ||
+          existing.deletedAt
+        )
+          throw new ConflictException('Mã yêu cầu đã được dùng.');
+        return {
+          comment: await this.response(tx, existing, userId, post.authorId),
+          commentCount: post.commentCount,
+          notifications: [],
+        };
+      }
+      let root: CommentRow | undefined;
+      let target: CommentRow | undefined;
+      if (dto.replyToId) {
+        [target] = await tx
+          .select()
           .from(comments)
           .where(
             and(
-              eq(comments.id, requestId),
-              eq(comments.authorId, userId),
-              eq(comments.postId, post.id),
-              eq(comments.content, content),
+              eq(comments.id, dto.replyToId),
+              eq(comments.postId, postId),
               isNull(comments.deletedAt),
-              isNull(comments.parentId),
             ),
           );
-        if (!existing)
-          throw new ConflictException('Không thể sử dụng lại mã yêu cầu này.');
-        return {
-          post,
-          comment: { ...existing, author },
-          commentCount: post.commentCount,
-          notification: null,
-        };
+        if (!target)
+          throw new ConflictException('Bình luận đích không còn khả dụng.');
+        if (target.parentId)
+          [root] = await tx
+            .select()
+            .from(comments)
+            .where(
+              and(
+                eq(comments.id, target.parentId),
+                eq(comments.postId, postId),
+                isNull(comments.deletedAt),
+              ),
+            );
+        else root = target;
+        if (!root || root.parentId)
+          throw new ConflictException('Thread không còn nhận trả lời.');
       }
-
+      const [inserted] = await tx
+        .insert(comments)
+        .values({
+          id: dto.requestId,
+          postId,
+          authorId: userId,
+          content: dto.content,
+          parentId: root?.id ?? null,
+          rootId: root?.id ?? null,
+          depth: root ? 1 : 0,
+          replyToId: target?.id ?? null,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!inserted) throw new ConflictException('Mã yêu cầu đã được dùng.');
       const [updated] = await tx
         .update(posts)
-        .set({ commentCount: sql`${posts.commentCount} + 1` })
-        .where(eq(posts.id, post.id))
+        .set({ commentCount: sql`${posts.commentCount}+1` })
+        .where(eq(posts.id, postId))
         .returning({ commentCount: posts.commentCount });
-      const notification =
-        await this.notifications.createPostNotificationInTransaction(tx, {
-          postId: post.id,
-          authorId: post.authorId,
-          actorId: userId,
-          actionId: inserted.id,
-          type: 'post_commented',
+      const recipients = [
+        ...new Set([post.authorId, ...(target ? [target.authorId] : [])]),
+      ].filter((id) => id !== userId);
+      const notifications = [] as {
+        recipient: string;
+        notification: Awaited<
+          ReturnType<
+            NotificationsService['createPostNotificationInTransaction']
+          >
+        >;
+      }[];
+      for (const recipient of recipients)
+        notifications.push({
+          recipient,
+          notification:
+            await this.notifications.createPostNotificationInTransaction(tx, {
+              postId,
+              authorId: recipient,
+              actorId: userId,
+              actionId: inserted.id,
+              type: 'post_commented',
+            }),
         });
       return {
-        post,
-        comment: { ...inserted, author },
+        comment: await this.response(tx, inserted, userId, post.authorId),
         commentCount: updated.commentCount,
-        notification,
+        notifications,
       };
     });
-    this.notifications.publishCreated(
-      result.post.authorId,
-      result.notification,
-    );
-    return {
-      comment: {
-        ...result.comment,
-        createdAt: result.comment.createdAt.toISOString(),
-      },
-      commentCount: result.commentCount,
-    };
+    for (const item of result.notifications)
+      this.notifications.publishCreated(item.recipient, item.notification);
+    return { comment: result.comment, commentCount: result.commentCount };
+  }
+
+  async update(
+    userId: string,
+    postId: string,
+    id: string,
+    dto: UpdatePostCommentDto,
+  ) {
+    return this.drizzle.db.transaction(async (tx) => {
+      const post = await this.postsService.lockVisiblePost(tx, userId, postId);
+      const [row] = await tx
+        .select()
+        .from(comments)
+        .where(
+          and(
+            eq(comments.id, id),
+            eq(comments.postId, postId),
+            eq(comments.authorId, userId),
+            isNull(comments.deletedAt),
+          ),
+        )
+        .for('update');
+      if (!row) throw new NotFoundException('Không tìm thấy bình luận.');
+      if (row.revision !== dto.revision)
+        throw new ConflictException('Bình luận đã thay đổi.');
+      const [updated] = await tx
+        .update(comments)
+        .set({
+          content: dto.content,
+          revision: row.revision + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(comments.id, id))
+        .returning();
+      return {
+        comment: await this.response(tx, updated, userId, post.authorId),
+        commentCount: post.commentCount,
+      };
+    });
+  }
+  async remove(userId: string, postId: string, id: string) {
+    return this.drizzle.db.transaction(async (tx) => {
+      const post = await this.postsService.lockVisiblePost(tx, userId, postId);
+      const [row] = await tx
+        .select()
+        .from(comments)
+        .where(and(eq(comments.id, id), eq(comments.postId, postId)))
+        .for('update');
+      if (!row || (row.authorId !== userId && post.authorId !== userId))
+        throw new NotFoundException('Không tìm thấy bình luận.');
+      let commentCount = post.commentCount;
+      if (!row.deletedAt) {
+        await tx
+          .update(comments)
+          .set({
+            content: '',
+            deletedAt: new Date(),
+            updatedAt: new Date(),
+            revision: row.revision + 1,
+          })
+          .where(eq(comments.id, id));
+        const [updated] = await tx
+          .update(posts)
+          .set({ commentCount: sql`greatest(0,${posts.commentCount}-1)` })
+          .where(eq(posts.id, postId))
+          .returning({ commentCount: posts.commentCount });
+        commentCount = updated.commentCount;
+      }
+      return { id, deleted: true, commentCount };
+    });
   }
 }
