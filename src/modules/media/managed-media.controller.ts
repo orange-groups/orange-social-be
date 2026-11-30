@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -13,7 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { IsIn, IsUUID } from 'class-validator';
+import { IsIn, IsUUID, IsInt, Min, Max } from 'class-validator';
 import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -23,10 +24,34 @@ export class UploadAssetDto {
   @IsUUID('4') requestId!: string;
   @IsIn(['post', 'story']) purpose!: 'post' | 'story';
 }
+export class PrepareAssetDto {
+  @IsUUID('4') requestId!: string;
+  @IsIn(['post', 'story', 'avatar', 'cover']) purpose!:
+    'post' | 'story' | 'avatar' | 'cover';
+  @IsIn(['image', 'video']) type!: 'image' | 'video';
+  @IsInt() @Min(1) @Max(20 * 1024 * 1024) bytes!: number;
+}
+export class CompleteAssetDto {}
 @Controller('media/assets')
 @UseGuards(JwtAuthGuard)
 export class ManagedMediaController {
   constructor(private readonly media: ManagedMediaService) {}
+  @Post('prepare')
+  prepare(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body() dto: PrepareAssetDto,
+  ) {
+    return this.media.prepare(user.sub, dto);
+  }
+  @Post(':id/complete')
+  complete(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CompleteAssetDto,
+  ) {
+    if (!dto || Object.keys(dto).length) throw new BadRequestException();
+    return this.media.complete(user.sub, id);
+  }
   @Post()
   @UseInterceptors(
     FileInterceptor('file', {
