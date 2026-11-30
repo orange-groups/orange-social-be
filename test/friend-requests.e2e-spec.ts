@@ -52,11 +52,18 @@ describe('Friend request send, cancel and accept', () => {
     Promise<FriendRequestRecord | undefined>,
     [unknown, string, string]
   >();
-  const cancelPendingRequest = jest.fn<
-    Promise<string | undefined>,
-    [string, string]
+  const findRequest = jest.fn<
+    Promise<FriendRequestRecord | undefined>,
+    [unknown, string]
   >();
-  const hasSentRequest = jest.fn<Promise<boolean>, [string, string]>();
+  const findPendingPair = jest.fn<
+    Promise<FriendRequestRecord | undefined>,
+    [unknown, string, string]
+  >();
+  const findRejectedRequest = jest.fn<
+    Promise<FriendRequestRecord | undefined>,
+    [unknown, string, string]
+  >();
   const findIncomingRequestSender = jest.fn<
     Promise<string | undefined>,
     [unknown, string, string]
@@ -106,8 +113,9 @@ describe('Friend request send, cancel and accept', () => {
         lockPair,
         getRelationship,
         insertRequest,
-        cancelPendingRequest,
-        hasSentRequest,
+        findRequest,
+        findPendingPair,
+        findRejectedRequest,
         findIncomingRequestSender,
         findRequestForUpdate,
         findActiveUserSummary,
@@ -127,8 +135,9 @@ describe('Friend request send, cancel and accept', () => {
     lockPair.mockResolvedValue(true);
     getRelationship.mockResolvedValue({ status: 'none', requestId: null });
     insertRequest.mockResolvedValue(PENDING);
-    cancelPendingRequest.mockResolvedValue(undefined);
-    hasSentRequest.mockResolvedValue(false);
+    findRequest.mockResolvedValue(PENDING);
+    findPendingPair.mockResolvedValue(undefined);
+    findRejectedRequest.mockResolvedValue(undefined);
     findIncomingRequestSender.mockImplementation((_tx, _id, receiver) =>
       Promise.resolve(receiver === RECEIVER ? SENDER : undefined),
     );
@@ -204,12 +213,24 @@ describe('Friend request send, cancel and accept', () => {
 
   it.each<Relationship>([
     { status: 'friends', requestId: null },
-    { status: 'outgoing_request', requestId: REQUEST },
     { status: 'incoming_request', requestId: REQUEST },
   ])('rejects an existing relationship: $status', async (relationship) => {
     getRelationship.mockResolvedValue(relationship);
     await send(RECEIVER).expect(409);
     expect(insertRequest).not.toHaveBeenCalled();
+  });
+
+  it('returns the same outgoing pending invitation on retry without notifications', async () => {
+    getRelationship.mockResolvedValue({
+      status: 'outgoing_request',
+      requestId: REQUEST,
+    });
+    findPendingPair.mockResolvedValue(PENDING);
+    const response = await send(RECEIVER).expect(201);
+    expect((response.body as { data: { id: string } }).data.id).toBe(REQUEST);
+    expect(insertRequest).not.toHaveBeenCalled();
+    expect(createInTransaction).not.toHaveBeenCalled();
+    expect(publishCreated).not.toHaveBeenCalled();
   });
 
   it('maps a conflicting insert to 409', async () => {
@@ -219,9 +240,14 @@ describe('Friend request send, cancel and accept', () => {
   });
 
   it('allows the sender to cancel a pending request', async () => {
-    cancelPendingRequest.mockResolvedValue(REQUEST);
     const response = await cancel().expect(200);
-    expect(cancelPendingRequest).toHaveBeenCalledWith(SENDER, REQUEST);
+    expect(findRequest).toHaveBeenCalledWith(tx, REQUEST);
+    expect(transitionRequest).toHaveBeenCalledWith(
+      tx,
+      REQUEST,
+      'pending',
+      'cancelled',
+    );
     expect(response.body).toEqual({
       success: true,
       data: { requestId: REQUEST, status: 'cancelled' },
@@ -230,14 +256,14 @@ describe('Friend request send, cancel and accept', () => {
 
   it('does not reveal an outgoing request to someone other than its sender', async () => {
     await cancel('recipient').expect(404);
-    expect(cancelPendingRequest).toHaveBeenCalledWith(RECEIVER, REQUEST);
-    expect(hasSentRequest).toHaveBeenCalledWith(RECEIVER, REQUEST);
+    expect(findRequest).toHaveBeenCalledWith(tx, REQUEST);
+    expect(transitionRequest).not.toHaveBeenCalled();
   });
 
   it('does not allow withdrawing a request that is no longer pending', async () => {
-    hasSentRequest.mockResolvedValue(true);
+    findRequestForUpdate.mockResolvedValue({ ...PENDING, status: 'accepted' });
     await cancel().expect(409);
-    expect(hasSentRequest).toHaveBeenCalledWith(SENDER, REQUEST);
+    expect(transitionRequest).not.toHaveBeenCalled();
   });
 
   it('accepts a pending request for the recipient and notifies the sender after commit', async () => {

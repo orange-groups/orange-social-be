@@ -69,7 +69,11 @@ describe('Friends feed', () => {
           },
           content: null,
           media: [
-            { id: POST, type: 'image', url: 'https://example.test/post.png' },
+            {
+              id: POST,
+              type: 'image',
+              url: '/media/assets/00000000-0000-4000-8000-000000000099/content',
+            },
           ],
           createdAt: new Date(TIME),
           updatedAt: new Date(TIME),
