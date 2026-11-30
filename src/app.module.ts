@@ -1,3 +1,5 @@
+import { StoriesModule } from './modules/stories/stories.module';
+import { SavedModule } from './modules/saved/saved.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
@@ -23,6 +25,7 @@ import { MailModule } from './modules/mail/mail.module';
       envFilePath: [`.env.${process.env.NODE_ENV ?? 'development'}`, '.env'],
     }),
     DatabaseModule,
+    SavedModule,
     MailModule,
     AuthModule,
     UsersModule,
@@ -33,6 +36,7 @@ import { MailModule } from './modules/mail/mail.module';
     ReactionsModule,
     FriendsModule,
     ChatModule,
+    StoriesModule,
     NotificationsModule,
     MediaModule,
   ],

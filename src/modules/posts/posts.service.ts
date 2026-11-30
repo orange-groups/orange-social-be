@@ -1,14 +1,14 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../common/types/page';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
+import type { UpdatePostDto } from './dto/update-post.dto';
 import type { CreatePostDto } from './dto/create-post.dto';
 import type {
   DeletedPostResponseDto,
@@ -34,14 +34,32 @@ export class PostsService {
     files: Buffer[],
   ): Promise<PostResponseDto> {
     const content = dto.content?.trim() || null;
-    if (!content && !files.length) {
+    if (!content && !files.length && !dto.assetIds?.length) {
       throw new BadRequestException(
         'Vui lòng nhập nội dung hoặc đính kèm tệp.',
       );
     }
     const media = await this.media.uploadPostMedia(userId, files);
     return this.toPostResponse(
-      await this.repository.insertPost(userId, content, media),
+      await this.repository.insertPost(
+        userId,
+        content,
+        media,
+        dto.privacy,
+        dto.assetIds,
+        dto.requestId,
+        createHash('sha256')
+          .update(
+            JSON.stringify([
+              content,
+              dto.privacy ?? 'public',
+              dto.assetIds ?? [],
+              files.map((f) => createHash('sha256').update(f).digest('hex')),
+            ]),
+          )
+          .digest('hex'),
+      ),
+      userId,
     );
   }
 
@@ -52,7 +70,7 @@ export class PostsService {
     const page = await this.repository.listOwnPosts(userId, query);
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, userId)),
     };
   }
 
@@ -62,7 +80,7 @@ export class PostsService {
   ): Promise<PostResponseDto> {
     const post = await this.repository.findVisiblePost(viewerId, postId);
     if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
-    return this.toPostResponse(post);
+    return this.toPostResponse(post, viewerId);
   }
 
   async lockVisiblePost(
@@ -93,22 +111,31 @@ export class PostsService {
     );
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
     };
   }
 
-  deleteOwnPost(
-    _userId: string,
-    _postId: string,
-  ): Promise<DeletedPostResponseDto> {
-    throw new NotImplementedException('Post deletion is not implemented.');
+  async updatePost(userId: string, postId: string, dto: UpdatePostDto) {
+    await this.repository.updateOwnPost(userId, postId, dto);
+    return this.getVisiblePost(userId, postId);
   }
 
-  listVisibleByIds(
-    _viewerId: string,
-    _ids: string[],
+  async deleteOwnPost(
+    userId: string,
+    postId: string,
+  ): Promise<DeletedPostResponseDto> {
+    if (!(await this.repository.softDeleteOwnPost(userId, postId)))
+      throw new NotFoundException('Không tìm thấy bài viết.');
+    return { id: postId, deleted: true };
+  }
+
+  async listVisibleByIds(
+    viewerId: string,
+    ids: string[],
   ): Promise<PostResponseDto[]> {
-    throw new NotImplementedException('Batch post lookup is not implemented.');
+    return (await this.repository.listVisibleByIds(viewerId, ids)).map((post) =>
+      this.toPostResponse(post, viewerId),
+    );
   }
 
   async listFriendsFeed(
@@ -117,24 +144,34 @@ export class PostsService {
   ): Promise<FriendsFeedPage<PostResponseDto>> {
     const page = await this.repository.listFriendsFeed(viewerId, query);
     return {
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
       next: page.next,
     };
   }
 
-  private toPostResponse(record: PostRecord): PostResponseDto {
+  private toPostResponse(
+    record: PostRecord,
+    viewerId?: string,
+  ): PostResponseDto {
     return {
       id: record.id,
+      revision: record.revision ?? 1,
       author: record.author,
       content: record.content,
-      media: record.media,
+      media:
+        record.privacy === 'public'
+          ? record.media
+          : record.media.filter((m) => m.url.startsWith('/media/assets/')),
       privacy: record.privacy,
       reactionCount: record.reactionCount,
       currentUserReaction: record.currentUserReaction ?? null,
       commentCount: record.commentCount,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
-      permissions: { canEdit: false, canDelete: false },
+      permissions: {
+        canEdit: record.author.id === viewerId,
+        canDelete: record.author.id === viewerId,
+      },
     };
   }
 }
