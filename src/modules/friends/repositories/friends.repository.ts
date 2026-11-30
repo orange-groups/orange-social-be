@@ -1,5 +1,4 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
-import { Injectable, NotImplementedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
   and,
   asc,
@@ -51,13 +50,58 @@ export class FriendsRepository {
     return pair.length === 2;
   }
 
-  findPendingPair(
-    _tx: DatabaseTransaction,
-    _a: string,
-    _b: string,
+  async findPendingPair(
+    tx: DatabaseTransaction,
+    a: string,
+    b: string,
   ): Promise<FriendRequestRecord | undefined> {
-    throw new NotImplementedException(
-      'Pending pair lookup is not implemented.',
+    const [request] = await tx
+      .select()
+      .from(friendRequests)
+      .where(
+        and(eq(friendRequests.status, 'pending'), this.pairPredicate(a, b)),
+      )
+      .orderBy(asc(friendRequests.createdAt), asc(friendRequests.id))
+      .limit(1);
+    return request;
+  }
+
+  async findRejectedRequest(
+    tx: DatabaseTransaction,
+    senderId: string,
+    receiverId: string,
+  ): Promise<FriendRequestRecord | undefined> {
+    const [request] = await tx
+      .select()
+      .from(friendRequests)
+      .where(
+        and(
+          eq(friendRequests.senderId, senderId),
+          eq(friendRequests.receiverId, receiverId),
+          eq(friendRequests.status, 'rejected'),
+        ),
+      )
+      .orderBy(desc(friendRequests.updatedAt), desc(friendRequests.id))
+      .limit(1);
+    return request;
+  }
+
+  async findRequest(
+    tx: DatabaseTransaction,
+    requestId: string,
+  ): Promise<FriendRequestRecord | undefined> {
+    const [request] = await tx
+      .select()
+      .from(friendRequests)
+      .where(eq(friendRequests.id, requestId))
+      .limit(1);
+    return request;
+  }
+
+  private pairPredicate(a: string, b: string) {
+    return or(
+      and(eq(friendRequests.senderId, a), eq(friendRequests.receiverId, b)),
+      and(eq(friendRequests.senderId, b), eq(friendRequests.receiverId, a)),
     );
   }
 
@@ -108,6 +152,10 @@ export class FriendsRepository {
     senderId: string,
     receiverId: string,
   ): Promise<FriendRequestRecord | undefined> {
+    // The existing unique index covers only pending requests in one direction.
+    // Always INSERT a fresh UUID: terminal history must never become actionable
+    // again, and the notification deduplication key belongs to this lifecycle.
+    // The pair lock protects the opposite direction, which the index cannot do.
     const [request] = await tx
       .insert(friendRequests)
       .values({ senderId, receiverId })
@@ -120,19 +168,24 @@ export class FriendsRepository {
     senderId: string,
     requestId: string,
   ): Promise<string | undefined> {
-    // Ownership and status are part of the same atomic write.
-    const [request] = await this.drizzle.db
-      .update(friendRequests)
-      .set({ status: 'cancelled', updatedAt: new Date() })
-      .where(
-        and(
-          eq(friendRequests.id, requestId),
-          eq(friendRequests.senderId, senderId),
-          eq(friendRequests.status, 'pending'),
-        ),
+    return this.drizzle.db.transaction(async (tx) => {
+      const initial = await this.findRequest(tx, requestId);
+      if (!initial || initial.senderId !== senderId.toLowerCase())
+        return undefined;
+      if (!(await this.lockPair(tx, initial.senderId, initial.receiverId)))
+        return undefined;
+      const request = await this.findRequestForUpdate(tx, requestId);
+      if (
+        !request ||
+        request.senderId !== initial.senderId ||
+        request.receiverId !== initial.receiverId ||
+        request.status !== 'pending'
       )
-      .returning({ id: friendRequests.id });
-    return request?.id;
+        return undefined;
+      return (
+        await this.transitionRequest(tx, requestId, 'pending', 'cancelled')
+      )?.id;
+    });
   }
 
   async hasSentRequest(senderId: string, requestId: string): Promise<boolean> {
@@ -179,14 +232,19 @@ export class FriendsRepository {
       .onConflictDoNothing();
   }
 
-  deleteFriendshipPair(
-    _tx: DatabaseTransaction,
-    _a: string,
-    _b: string,
+  async deleteFriendshipPair(
+    tx: DatabaseTransaction,
+    a: string,
+    b: string,
   ): Promise<void> {
-    throw new NotImplementedException(
-      'Friendship deletion is not implemented.',
-    );
+    await tx
+      .delete(friendships)
+      .where(
+        or(
+          and(eq(friendships.userId, a), eq(friendships.friendId, b)),
+          and(eq(friendships.userId, b), eq(friendships.friendId, a)),
+        ),
+      );
   }
 
   async listPendingRequests(

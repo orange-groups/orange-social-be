@@ -1,9 +1,9 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
-import { Injectable, NotImplementedException } from '@nestjs/common';
-
+import { Injectable } from '@nestjs/common';
+import { ManagedMediaService } from './managed-media.service';
 @Injectable()
 export class MediaCleanupService {
-  cleanupBatch(_limit: number): Promise<void> {
-    throw new NotImplementedException('Media cleanup is not implemented.');
+  constructor(private readonly media: ManagedMediaService) {}
+  async cleanupBatch(limit: number) {
+    return this.media.cleanup(limit);
   }
 }

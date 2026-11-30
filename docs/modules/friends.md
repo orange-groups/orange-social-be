@@ -5,14 +5,15 @@
 ## 1. Module dùng để làm gì?
 
 Quản lý lời mời và quan hệ bạn bè bằng PostgreSQL và JWT. Đã triển khai gửi,
-thu hồi, chấp nhận và đọc danh sách bạn bè/lời mời. Từ chối, hủy kết bạn và
-gợi ý chưa triển khai.
+thu hồi, chấp nhận, từ chối, hủy kết bạn và đọc danh sách bạn bè/lời mời.
+Gợi ý chưa triển khai.
 
 ## 2. Trình tự triển khai theo từng API
 
 Mọi API yêu cầu Bearer token; ID là UUID. Gửi lời mời khóa hai user theo UUID
-tăng dần trước khi kiểm tra quan hệ. Thu hồi cập nhật có điều kiện theo ID,
-người gửi và trạng thái `pending`. Không cần migration cho hai API này.
+tăng dần trước khi kiểm tra quan hệ. Gửi, chấp nhận, thu hồi, từ chối và hủy
+kết bạn đều dùng cùng khóa cặp trong transaction, rồi đọc lại trạng thái.
+Không thay đổi schema hoặc chạy migration trong G1.
 
 ### API 1 — POST /friends/requests
 
@@ -37,7 +38,16 @@ người gửi và trạng thái `pending`. Không cần migration cho hai API n
 ```
 
 - Từ chối tự gửi (`400`), người nhận không tồn tại/đã xóa (`404`), đã là bạn
-  hoặc có lời mời chờ ở một trong hai chiều (`409`).
+  hoặc có lời mời chờ chiều ngược lại (`409`). Gửi lại cùng chiều khi còn
+  `pending` trả chính lời mời hiện có (`201`), không tạo thông báo trùng.
+- Người gửi đã bị từ chối phải chờ đủ 24 giờ từ `updatedAt` của lần từ chối
+  mới nhất trong cùng chiều; gửi sớm trả `409`. Người đã từ chối vẫn có thể
+  chủ động gửi chiều ngược lại. Retry reject không kéo dài cooldown.
+  Thu hồi không tạo cooldown.
+- Sau reject hết cooldown, cancel hoặc unfriend, lần gửi hợp lệ tạo record
+  với UUID mới; không cập nhật terminal record thành pending. Index hiện có
+  chỉ unique `(sender_id, receiver_id)` khi pending; khóa cặp bảo vệ chiều
+  ngược lại. Giữ lịch sử accepted để ID cũ không khôi phục tình bạn.
 - Khóa cặp trong transaction trước khi đọc quan hệ, tạo request `pending`
   và lưu thông báo cho người nhận.
 - FE đổi sang **Đã gửi lời mời** sau khi API thành công; đọc lại hồ sơ khi gặp `409`.
@@ -100,11 +110,12 @@ Direction bắt buộc incoming/outgoing; query qua URL, bỏ cursor trang đầ
 { "success": true, "data": { "requestId": "<request-uuid>", "status": "rejected" } }
 ```
 
-- [ ] Controller/service
-  - [ ] Gọi `rejectRequest()`; chỉ receiver và request pending.
-  - [ ] Khóa/recheck state, transition rejected; conflict trả 409, không tạo notification.
-- [ ] FE và kiểm thử
-  - [ ] Xóa item sau success; test sender/người thứ ba không được reject và state conflict.
+- Chỉ receiver được từ chối; sender/người thứ ba hoặc ID không tồn tại trả
+  `404`. Khóa cặp rồi khóa/recheck request và chuyển pending → rejected.
+- Retry cùng ID đã rejected trả `200` và không ghi lại timestamp. Accepted
+  hoặc cancelled trả `409`; không ghi đè trạng thái, không tạo notification.
+- Lời mời bị từ chối không còn trong danh sách pending; accept ID cũ trả `409`.
+  FE cần bỏ item sau success và đọc lại quan hệ khi gặp conflict.
 
 ### API 5 — DELETE /friends/requests/:requestId
 
@@ -116,9 +127,10 @@ Direction bắt buộc incoming/outgoing; query qua URL, bỏ cursor trang đầ
 { "success": true, "data": { "requestId": "<request-uuid>", "status": "cancelled" } }
 ```
 
-- Chỉ sender của request đang `pending` được thu hồi. Nếu request không thuộc
-  sender hoặc không tồn tại, trả `404`; nếu không còn `pending`, trả `409`.
-- Chuyển trạng thái sang `cancelled`, không xóa record, không tạo notification.
+- Chỉ sender được thu hồi; sai người hoặc không tồn tại trả `404`. Khóa cặp
+  trước khi khóa/recheck request; pending chuyển sang cancelled.
+- Retry cùng ID đã cancelled trả `200` và không ghi thêm. Accepted/rejected
+  trả `409`. Không xóa record, không tạo notification hoặc cooldown.
   FE hiện lại nút **Kết bạn** sau khi thu hồi thành công.
 
 ### API 6 — GET /friends
@@ -158,16 +170,36 @@ Query qua URL, bỏ cursor trang đầu; limit mặc định 10, tối đa 50.
 { "success": true, "data": { "userId": "<friend-uuid>", "relationship": "none" } }
 ```
 
-- [ ] Controller/service
-  - [ ] Gọi `removeFriend()`; khóa cặp và xóa cả hai chiều trong transaction.
-  - [ ] Gọi lại vẫn trả none; giữ lịch sử accepted, không tạo notification mới.
-- [ ] FE và kiểm thử
-  - [ ] Resync danh sách/profile; test retry và unfriend cạnh tranh accept.
-  - [ ] Kiểm tra mất quyền xem bài friends ngay sau khi hủy kết bạn.
+- Khóa cặp rồi xóa cả hai chiều trong một transaction, kể cả dữ liệu cũ chỉ
+  còn một chiều. Gọi lại khi không có quan hệ trả `200`/none.
+- Self trả `400`, user không tồn tại/đã xóa trả `404`. Nếu một vòng đời lời
+  mời mới đang pending, trả `409` để FE đọc lại quan hệ; không hủy lời mời đó.
+- Giữ lịch sử accepted, không tạo notification. Accept ID accepted cũ sau
+  unfriend trả `409` khi không còn friendship, không INSERT lại friendship.
+- Friends count/list/relationship dựa trên bảng friendship hiện tại. Quyền
+  đọc bài friends dùng predicate friendship hiện có nên mất sau commit.
+  FE tải lại danh sách/profile sau thành công.
 
 ## 3. Hàm nội bộ và nghiệm thu
 
-- [ ] Implement `getRelationship`/`getRelationships`/`areFriends`/`countFriends` cho Profile/Users; batch để tránh N+1.
+- Đã implement `getRelationship`/`getRelationships`/`areFriends`/`countFriends` cho Profile/Users; batch để tránh N+1. `areFriends` nhận transaction tùy chọn, đọc quan hệ hiện tại ở cả hai chiều; self trả false.
 - [ ] Trả đúng self/none/outgoing_request/incoming_request/friends và requestId nullable.
 - [ ] Chạy DB integration lock order/unique pair/hai hàng đối xứng/rollback; mock không chứng minh concurrency.
 - [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), ghi kết quả và giới hạn còn lại.
+
+### G1 backend handoff — worker 1
+
+- Build `npm run build`: PASS; unit `npm test -- --runInBand`: PASS,
+  13 suites / 70 tests. Targeted ESLint cho hai file TS thay đổi: PASS.
+  `git diff --check`: PASS.
+- E2E hiện có `npm run test:e2e -- --runInBand`: 11 suites pass, 2 fail;
+  117 tests pass, 8 fail. Sáu case friend-requests dùng mock repository cũ
+  (thiếu query mới/expect duplicate send trả 409/cancel helper cũ); hai case
+  api-skeleton còn expect reject/unfriend trả 501. Worker 3 sở hữu cập nhật
+  tests; đây là khoảng trống thích nghi với thay đổi G1, không ghi là pass.
+- Không chạy DB integration/remote DB, migration, seed hoặc provider ngoài.
+  Repo chỉ có schema TypeScript, không có SQL migration/DDL để xác minh DB
+  triển khai thực tế. Cần DB cô lập để nghiệm thu khóa/rollback thực tế.
+- Không đổi route, DTO, envelope hoặc thêm dependency. Commit đầu tiên:
+  `e86acdf46715611e881ef4b61ff6116883772f42`; commit tiếp theo chứa cooldown,
+  retry gửi và tài liệu này (xem lịch sử Git của nhánh worker 1).

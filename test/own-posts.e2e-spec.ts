@@ -11,7 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApi } from '../src/common/configure-http-api';
 import { DrizzleService } from '../src/database/drizzle.service';
 import { AuthSessionService } from '../src/modules/auth/auth-session.service';
-import { CloudinaryService } from '../src/modules/media/cloudinary.service';
+import { ManagedMediaService } from '../src/modules/media/managed-media.service';
 import { PostsRepository } from '../src/modules/posts/repositories/posts.repository';
 import type { PostRecord } from '../src/modules/posts/types/post.types';
 
@@ -20,8 +20,8 @@ const POST_ID = '00000000-0000-4000-8000-000000000002';
 const IMAGE = Buffer.from('89504e470d0a1a0a', 'hex');
 const VIDEO = Buffer.from('000000186674797069736f6d', 'hex');
 const NOW = new Date('2026-11-23T12:00:00.000Z');
-const IMAGE_URL = 'https://res.cloudinary.com/example/image/upload/post.png';
-const VIDEO_URL = 'https://res.cloudinary.com/example/video/upload/post.mp4';
+const IMAGE_URL = '/media/assets/image-asset/content';
+const VIDEO_URL = '/media/assets/video-asset/content';
 
 describe('Creating and listing personal posts', () => {
   let app: INestApplication<App>;
@@ -62,11 +62,16 @@ describe('Creating and listing personal posts', () => {
   const listPublicByAuthor = jest.fn(() =>
     Promise.resolve({ items: [record], nextCursor: POST_ID, hasMore: true }),
   );
-  const uploadImage = jest.fn((_image: Buffer, publicId: string) =>
-    Promise.resolve({ publicId, secureUrl: IMAGE_URL }),
+  // Managed lifecycle/decode are covered by full-media against real PG.
+  const uploadImage = jest.fn(() =>
+    Promise.resolve({ id: 'image-asset', type: 'image' as const }),
   );
-  const uploadVideo = jest.fn((_video: Buffer, publicId: string) =>
-    Promise.resolve({ publicId, secureUrl: VIDEO_URL }),
+  const uploadVideo = jest.fn(() =>
+    Promise.resolve({ id: 'video-asset', type: 'video' as const }),
+  );
+  const upload = jest.fn(
+    (owner: string, id: string, purpose: string, file: Buffer) =>
+      file.equals(VIDEO) ? uploadVideo() : uploadImage(),
   );
 
   beforeAll(async () => {
@@ -75,8 +80,8 @@ describe('Creating and listing personal posts', () => {
       .useValue({ db: {} })
       .overrideProvider(AuthSessionService)
       .useValue({ verifyAccessToken: () => Promise.resolve({ sub: USER_ID }) })
-      .overrideProvider(CloudinaryService)
-      .useValue({ uploadImage, uploadVideo })
+      .overrideProvider(ManagedMediaService)
+      .useValue({ upload })
       .overrideProvider(PostsRepository)
       .useValue({ insertPost, listOwnPosts, listPublicByAuthor })
       .compile();
@@ -109,7 +114,15 @@ describe('Creating and listing personal posts', () => {
     const response = await create()
       .send({ content: '  Line 1\nLine 2  ' })
       .expect(201);
-    expect(insertPost).toHaveBeenCalledWith(USER_ID, 'Line 1\nLine 2', []);
+    expect(insertPost).toHaveBeenCalledWith(
+      USER_ID,
+      'Line 1\nLine 2',
+      [],
+      undefined,
+      undefined,
+      undefined,
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
     expect(response.body).toMatchObject({
       success: true,
       data: {
@@ -127,16 +140,23 @@ describe('Creating and listing personal posts', () => {
       .attach('files', VIDEO, 'clip.mp4')
       .attach('files', IMAGE, 'photo.png')
       .expect(201);
-    const [videoKey, imageKey] = [
-      uploadVideo.mock.calls[0][1],
-      uploadImage.mock.calls[0][1],
-    ];
-    expect(videoKey).toMatch(`orange-social/posts/${USER_ID}/`);
-    expect(imageKey).toMatch(`orange-social/posts/${USER_ID}/`);
-    expect(insertPost).toHaveBeenCalledWith(USER_ID, null, [
-      { type: 'video', url: VIDEO_URL, storageKey: videoKey },
-      { type: 'image', url: IMAGE_URL, storageKey: imageKey },
+    expect(upload.mock.calls.map((call) => [call[0], call[2]])).toEqual([
+      [USER_ID, 'post'],
+      [USER_ID, 'post'],
     ]);
+    const [videoKey, imageKey] = ['video-asset', 'image-asset'];
+    expect(insertPost).toHaveBeenCalledWith(
+      USER_ID,
+      null,
+      [
+        { id: videoKey, type: 'video', url: VIDEO_URL, storageKey: videoKey },
+        { id: imageKey, type: 'image', url: IMAGE_URL, storageKey: imageKey },
+      ],
+      undefined,
+      undefined,
+      undefined,
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
     expect(response.body).toMatchObject({
       success: true,
       data: {
@@ -161,8 +181,7 @@ describe('Creating and listing personal posts', () => {
       .send({ content: 'x'.repeat(5001) })
       .expect(400);
     await create()
-      .field('privacy', 'only_me')
-      .attach('files', IMAGE, 'photo.png')
+      .send({ content: 'hello', privacy: 'not-a-privacy' })
       .expect(400);
     await create().send({ content: 'hello', authorId: POST_ID }).expect(400);
     expect(insertPost).not.toHaveBeenCalled();
@@ -215,11 +234,11 @@ describe('Creating and listing personal posts', () => {
       .get(url)
       .set('Authorization', 'Bearer test-token')
       .expect(200);
-    expect(listPublicByAuthor).toHaveBeenCalledWith(USER_ID, {
-      authorId: USER_ID,
-      limit: 1,
-      cursor: POST_ID,
-    });
+    expect(listPublicByAuthor).toHaveBeenCalledWith(
+      USER_ID,
+      { authorId: USER_ID, limit: 1, cursor: POST_ID },
+      USER_ID,
+    );
     expect(listOwnPosts).not.toHaveBeenCalled();
     expect(response.body).toMatchObject({
       success: true,
