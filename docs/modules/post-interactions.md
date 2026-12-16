@@ -34,3 +34,13 @@ Các ví dụ `data` dưới đây nằm trong envelope `{ success: true, data }
   không còn trả lời. Tổng tính mọi bình luận và trả lời chưa xóa.
   Retry không trừ lặp. Chỉ người viết còn xem được bài mới được sửa/xóa;
   không có quyền trả 404. Các mutation khóa bài trước khi ghi.
+
+## Kiểm thử tích hợp
+
+`test/post-interactions-pg.e2e-spec.ts` yêu cầu một **cluster PostgreSQL tạm**
+đã nạp schema dự án, chỉ mở Unix socket tại thư mục riêng, cổng 54938,
+user `orange_test`, DB `postgres`. Chạy
+`POST_TEST_PG_SOCKET=/đường/dẫn/socket npm run test:e2e -- --runInBand post-interactions-pg`.
+Nếu thiếu biến này Jest bỏ qua suite. Test tạo ba tài khoản ngẫu nhiên và dọn
+chúng sau khi chạy. Chỉ giả lập bước xác minh token; dùng truy vấn, khóa,
+transaction, DTO và HTTP của ứng dụng.
