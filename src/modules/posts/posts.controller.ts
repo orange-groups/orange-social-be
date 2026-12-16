@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UploadedFiles,
@@ -31,9 +32,9 @@ export class PostsController {
       limits: {
         fileSize: MAX_POST_MEDIA_BYTES + 1,
         files: MAX_POST_FILES,
-        fields: 1,
+        fields: 2,
         fieldSize: 24 * 1024,
-        parts: MAX_POST_FILES + 2,
+        parts: MAX_POST_FILES + 3,
       },
     }),
   )
@@ -71,6 +72,15 @@ export class PostsController {
     @Param('postId', ParseUUIDPipe) postId: string,
   ) {
     return this.posts.getVisiblePost(user.sub, postId);
+  }
+
+  @Patch(':postId')
+  update(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('postId', ParseUUIDPipe) postId: string,
+    @Body() dto: CreatePostDto,
+  ) {
+    return this.posts.updateOwnPost(user.sub, postId, dto);
   }
 
   @Delete(':postId')

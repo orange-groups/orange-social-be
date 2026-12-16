@@ -1,5 +1,6 @@
 /* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   NotImplementedException,
@@ -31,6 +32,7 @@ import type {
   FriendsFeedPage,
   FriendsFeedPageInput,
   PostAttachment,
+  PostPrivacy,
   PostReaction,
   PostRecord,
 } from '../types/post.types';
@@ -120,6 +122,7 @@ export class PostsRepository {
     authorId: string,
     content: string | null,
     files: NewPostMedia[],
+    privacy: PostPrivacy,
   ): Promise<PostRecord> {
     return this.drizzle.db.transaction(async (tx) => {
       const [author] = await tx
@@ -131,7 +134,7 @@ export class PostsRepository {
 
       const [post] = await tx
         .insert(posts)
-        .values({ authorId, content, privacy: 'public' })
+        .values({ authorId, content, privacy })
         .returning();
       const media = files.length
         ? await tx
@@ -228,9 +231,12 @@ export class PostsRepository {
     };
   }
 
-  private async attachMedia(page: PostWithAuthor[]): Promise<PostRecord[]> {
+  private async attachMedia(
+    page: PostWithAuthor[],
+    db: DrizzleService['db'] | DatabaseTransaction = this.drizzle.db,
+  ): Promise<PostRecord[]> {
     const attachments = page.length
-      ? await this.drizzle.db
+      ? await db
           .select({ ...MEDIA_COLUMNS, postId: postMedia.postId })
           .from(postMedia)
           .where(
@@ -258,8 +264,9 @@ export class PostsRepository {
   async findVisiblePost(
     viewerId: string,
     postId: string,
+    db: DrizzleService['db'] | DatabaseTransaction = this.drizzle.db,
   ): Promise<PostRecord | undefined> {
-    const rows = await this.drizzle.db
+    const rows = await db
       .select({
         post: posts,
         author: AUTHOR_COLUMNS,
@@ -271,12 +278,58 @@ export class PostsRepository {
       .where(
         and(eq(posts.id, postId), this.buildVisibilityPredicate(viewerId)),
       );
-    const [post] = await this.attachMedia(rows);
+    const [post] = await this.attachMedia(rows, db);
     return post;
   }
 
-  softDeleteOwnPost(_userId: string, _postId: string): Promise<boolean> {
-    throw new NotImplementedException('Post soft deletion is not implemented.');
+  private ownedPersonalPost(userId: string, postId: string) {
+    return and(
+      eq(posts.id, postId),
+      eq(posts.authorId, userId),
+      isNull(posts.groupId),
+      exists(
+        this.drizzle.db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, userId), isNull(users.deletedAt))),
+      ),
+    );
+  }
+
+  async updateOwnPost(
+    userId: string,
+    postId: string,
+    { content, privacy }: { content?: string; privacy?: PostPrivacy },
+  ): Promise<PostRecord> {
+    return this.drizzle.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(posts)
+        .set({
+          content: content === '' ? null : content,
+          privacy,
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(this.ownedPersonalPost(userId, postId), isNull(posts.deletedAt)),
+        )
+        .returning({ id: posts.id });
+      if (!updated) throw new NotFoundException('Không tìm thấy bài viết.');
+      const post = await this.findVisiblePost(userId, postId, tx);
+      if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
+      if (!post.content && !post.media.length) {
+        throw new BadRequestException('Bài viết phải có nội dung hoặc tệp.');
+      }
+      return post;
+    });
+  }
+
+  async softDeleteOwnPost(userId: string, postId: string): Promise<boolean> {
+    const [removed] = await this.drizzle.db
+      .update(posts)
+      .set({ deletedAt: sql`coalesce(${posts.deletedAt}, now())` })
+      .where(this.ownedPersonalPost(userId, postId))
+      .returning({ id: posts.id });
+    return Boolean(removed);
   }
 
   listVisibleByIds(_viewerId: string, _ids: string[]): Promise<PostRecord[]> {
