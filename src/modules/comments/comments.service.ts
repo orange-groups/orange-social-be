@@ -31,13 +31,12 @@ const COMMENT = {
   parentId: comments.parentId,
 };
 
-const reply = alias(comments, 'reply');
-const replyAuthor = alias(users, 'reply_author');
+// Keep both scopes qualified even in Drizzle's single-table SELECT projections.
 const replyCount = sql<number>`(
-  select count(*)::int from ${comments} as "reply"
-  join ${users} as "reply_author" on ${replyAuthor.id} = ${reply.authorId}
-  where ${reply.parentId} = ${comments.id} and ${reply.postId} = ${comments.postId}
-    and ${reply.deletedAt} is null and ${replyAuthor.deletedAt} is null
+  select count(*)::int from ${comments} as reply
+  join ${users} as reply_author on reply_author.id = reply.author_id
+  where reply.parent_id = comments.id and reply.post_id = comments.post_id
+    and reply.deleted_at is null and reply_author.deleted_at is null
 )`;
 
 function serializeComment(row: {
