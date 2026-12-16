@@ -118,6 +118,13 @@ Query qua URL, authorId bắt buộc, bỏ cursor trang đầu; limit tối đa 
 - `cursor` là `nextCursor` của trang trước và chỉ phân trang trong danh sách
   công khai của cùng tác giả.
 
+### POST /posts/lookup
+
+Tra cứu lại quyền xem khi mở Đã lưu. JSON `{ "ids": ["<uuid>", "..."] }`,
+từ 1 đến 50 UUID. Trả 200, `data` là mảng bài viết theo thứ tự ID đầu vào,
+bỏ ID trùng, đã xóa, không tồn tại hoặc không còn quyền xem. Dùng cùng điều
+kiện với GET chi tiết và tải media theo lô. Không lưu danh sách ID trên máy chủ.
+
 ### PATCH /posts/:postId
 
 JSON gồm `content` và/hoặc `privacy`. Chỉ tác giả được sửa, giữ nguyên tệp.
@@ -144,7 +151,7 @@ trực tiếp không bị thu hồi.
 
 ## 3. Hàm nội bộ và nghiệm thu
 
-- [ ] `listVisibleByIds()` bounded/batch, lọc quyền và giữ thứ tự IDs cho Feed.
+- [x] `listVisibleByIds()` giới hạn 50, lọc quyền và giữ thứ tự ID (kiểm thử `post-interactions-pg`).
 - [ ] `listLatestVisible()` dùng asOf + keyset; export PostsService, không export repository cho Feed.
 - [ ] Test batch không N+1 và DB keyset; Comments/Reactions phải cập nhật counts atomic với mutation khi triển khai.
 - [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), ghi kết quả và giới hạn còn lại.
