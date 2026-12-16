@@ -129,6 +129,34 @@ suite('Post interactions on isolated PostgreSQL', () => {
     });
   });
 
+  it('rechecks saved IDs in order, excluding duplicates, private and removed posts', async () => {
+    const a = await posts.createPost(owner, { content: 'A' }, []);
+    const b = await posts.createPost(
+      owner,
+      { content: 'B', privacy: 'friends' },
+      [],
+    );
+    const c = await posts.createPost(owner, { content: 'C' }, []);
+    const ids = [c.id, a.id, b.id, c.id.toUpperCase()];
+    const lookup = () =>
+      call(friend, 'post', '/posts/lookup').send({ ids }).expect(200);
+    expect((await lookup()).body).toMatchObject({
+      data: [{ id: c.id }, { id: a.id }, { id: b.id }],
+    });
+    await posts.updateOwnPost(owner, b.id, { privacy: 'only_me' });
+    await posts.deleteOwnPost(owner, c.id);
+    expect((await lookup()).body).toMatchObject({ data: [{ id: a.id }] });
+    for (const invalid of [[], ['bad'], Array<string>(51).fill(a.id)]) {
+      await call(friend, 'post', '/posts/lookup')
+        .send({ ids: invalid })
+        .expect(400);
+    }
+    await request(app.getHttpServer())
+      .post('/posts/lookup')
+      .send({ ids })
+      .expect(401);
+  });
+
   it('preserves paged replies after parent deletion, enforcing ownership and thread boundaries', async () => {
     const post = await posts.createPost(owner, { content: 'Thread' }, []);
     const other = await posts.createPost(owner, { content: 'Other' }, []);

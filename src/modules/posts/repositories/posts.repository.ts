@@ -1,9 +1,7 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import {
   and,
@@ -266,6 +264,15 @@ export class PostsRepository {
     postId: string,
     db: DrizzleService['db'] | DatabaseTransaction = this.drizzle.db,
   ): Promise<PostRecord | undefined> {
+    const [post] = await this.listVisibleByIds(viewerId, [postId], db);
+    return post;
+  }
+
+  async listVisibleByIds(
+    viewerId: string,
+    ids: string[],
+    db: DrizzleService['db'] | DatabaseTransaction = this.drizzle.db,
+  ): Promise<PostRecord[]> {
     const rows = await db
       .select({
         post: posts,
@@ -276,10 +283,9 @@ export class PostsRepository {
       .innerJoin(users, eq(posts.authorId, users.id))
       .leftJoin(postReactions, this.viewerReaction(viewerId))
       .where(
-        and(eq(posts.id, postId), this.buildVisibilityPredicate(viewerId)),
+        and(inArray(posts.id, ids), this.buildVisibilityPredicate(viewerId)),
       );
-    const [post] = await this.attachMedia(rows, db);
-    return post;
+    return this.attachMedia(rows, db);
   }
 
   private ownedPersonalPost(userId: string, postId: string) {
@@ -330,12 +336,6 @@ export class PostsRepository {
       .where(this.ownedPersonalPost(userId, postId))
       .returning({ id: posts.id });
     return Boolean(removed);
-  }
-
-  listVisibleByIds(_viewerId: string, _ids: string[]): Promise<PostRecord[]> {
-    throw new NotImplementedException(
-      'Visible post batch query is not implemented.',
-    );
   }
 
   async listFriendsFeed(

@@ -1,15 +1,14 @@
-/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_" }] -- Skeleton signatures intentionally retain unused parameters. */
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../common/types/page';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
 import type { CreatePostDto } from './dto/create-post.dto';
+import { MAX_LOOKUP_IDS } from './dto/lookup-posts.dto';
 import type {
   DeletedPostResponseDto,
   PostResponseDto,
@@ -121,11 +120,21 @@ export class PostsService {
     return { id: postId, deleted: true };
   }
 
-  listVisibleByIds(
-    _viewerId: string,
-    _ids: string[],
+  async listVisibleByIds(
+    viewerId: string,
+    ids: string[],
   ): Promise<PostResponseDto[]> {
-    throw new NotImplementedException('Batch post lookup is not implemented.');
+    if (!ids.length) return [];
+    if (ids.length > MAX_LOOKUP_IDS) {
+      throw new BadRequestException('Quá nhiều bài viết trong một yêu cầu.');
+    }
+    const ordered = [...new Set(ids.map((id) => id.toLowerCase()))];
+    const rows = await this.repository.listVisibleByIds(viewerId, ordered);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return ordered.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [this.toPostResponse(row, viewerId)] : [];
+    });
   }
 
   async listFriendsFeed(
