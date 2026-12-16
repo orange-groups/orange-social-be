@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -14,6 +16,7 @@ import type { AccessTokenPayload } from '../auth/auth-session.service';
 import { CommentsService } from './comments.service';
 import {
   CreatePostCommentDto,
+  EditPostCommentDto,
   ListPostCommentsDto,
 } from './dto/post-comment.dto';
 
@@ -38,5 +41,24 @@ export class CommentsController {
     @Body() dto: CreatePostCommentDto,
   ) {
     return this.comments.create(user.sub, postId, dto);
+  }
+
+  @Patch(':commentId')
+  edit(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('postId', ParseUUIDPipe) postId: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto: EditPostCommentDto,
+  ) {
+    return this.comments.edit(user.sub, postId, commentId, dto.content);
+  }
+
+  @Delete(':commentId')
+  remove(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('postId', ParseUUIDPipe) postId: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+  ) {
+    return this.comments.remove(user.sub, postId, commentId);
   }
 }
