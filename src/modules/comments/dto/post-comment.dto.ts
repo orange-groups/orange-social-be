@@ -1,12 +1,15 @@
 import { Transform } from 'class-transformer';
-import { IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { UserSummary } from '../../../common/types/user-summary';
 
-export class CreatePostCommentDto {
-  @IsUUID('4')
-  requestId!: string;
-
+export class EditPostCommentDto {
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -16,9 +19,22 @@ export class CreatePostCommentDto {
   content!: string;
 }
 
+export class CreatePostCommentDto extends EditPostCommentDto {
+  @IsUUID('4')
+  requestId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  parentId?: string;
+}
+
 export class ListPostCommentsDto extends CursorPaginationDto {
   @IsUUID()
   declare cursor?: string;
+
+  @IsOptional()
+  @IsUUID()
+  parentId?: string;
 }
 
 export interface PostCommentResponse {
@@ -26,4 +42,8 @@ export interface PostCommentResponse {
   author: UserSummary;
   content: string;
   createdAt: string;
+  updatedAt: string;
+  parentId: string | null;
+  replyCount: number;
+  deleted: boolean;
 }
