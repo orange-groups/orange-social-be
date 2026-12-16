@@ -41,7 +41,13 @@ export class PostsService {
     }
     const media = await this.media.uploadPostMedia(userId, files);
     return this.toPostResponse(
-      await this.repository.insertPost(userId, content, media),
+      await this.repository.insertPost(
+        userId,
+        content,
+        media,
+        dto.privacy ?? 'public',
+      ),
+      userId,
     );
   }
 
@@ -52,7 +58,7 @@ export class PostsService {
     const page = await this.repository.listOwnPosts(userId, query);
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, userId)),
     };
   }
 
@@ -62,7 +68,7 @@ export class PostsService {
   ): Promise<PostResponseDto> {
     const post = await this.repository.findVisiblePost(viewerId, postId);
     if (!post) throw new NotFoundException('Không tìm thấy bài viết.');
-    return this.toPostResponse(post);
+    return this.toPostResponse(post, viewerId);
   }
 
   async lockVisiblePost(
@@ -93,15 +99,26 @@ export class PostsService {
     );
     return {
       ...page,
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
     };
   }
 
-  deleteOwnPost(
-    _userId: string,
-    _postId: string,
+  async updateOwnPost(userId: string, postId: string, dto: CreatePostDto) {
+    if (dto.content === undefined && dto.privacy === undefined) {
+      throw new BadRequestException('Chưa có thay đổi nào.');
+    }
+    const post = await this.repository.updateOwnPost(userId, postId, dto);
+    return this.toPostResponse(post, userId);
+  }
+
+  async deleteOwnPost(
+    userId: string,
+    postId: string,
   ): Promise<DeletedPostResponseDto> {
-    throw new NotImplementedException('Post deletion is not implemented.');
+    if (!(await this.repository.softDeleteOwnPost(userId, postId))) {
+      throw new NotFoundException('Không tìm thấy bài viết.');
+    }
+    return { id: postId, deleted: true };
   }
 
   listVisibleByIds(
@@ -117,12 +134,16 @@ export class PostsService {
   ): Promise<FriendsFeedPage<PostResponseDto>> {
     const page = await this.repository.listFriendsFeed(viewerId, query);
     return {
-      items: page.items.map((post) => this.toPostResponse(post)),
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
       next: page.next,
     };
   }
 
-  private toPostResponse(record: PostRecord): PostResponseDto {
+  private toPostResponse(
+    record: PostRecord,
+    viewerId: string,
+  ): PostResponseDto {
+    const isOwner = record.author.id === viewerId.toLowerCase();
     return {
       id: record.id,
       author: record.author,
@@ -134,7 +155,7 @@ export class PostsService {
       commentCount: record.commentCount,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
-      permissions: { canEdit: false, canDelete: false },
+      permissions: { canEdit: isOwner, canDelete: isOwner },
     };
   }
 }

@@ -5,7 +5,7 @@
 ## 1. Module dùng để làm gì?
 
 Đã triển khai đăng bài cá nhân (chữ, ảnh, video), liệt kê bài của chính mình
-và liệt kê bài công khai của một tác giả. API chi tiết và xóa vẫn là skeleton.
+và liệt kê bài công khai của một tác giả. Đợt 3 bổ sung chọn đối tượng, sửa và xóa mềm.
 
 ## 2. Trình tự triển khai theo từng API
 
@@ -14,8 +14,8 @@ MVP vẫn yêu cầu đăng nhập. Counts là dữ liệu persisted, không t�
 
 ### API 1 — POST /posts
 
-**Mục đích:** đăng bài của người hiện tại. Mọi bài mới có `privacy: "public"` do
-server đặt; không nhận `privacy`, `authorId`, `groupId` hay URL media từ client.
+**Mục đích:** đăng bài của người hiện tại. Nhận `privacy` tùy chọn (mặc định
+`public`); không nhận `authorId`, `groupId` hay URL media từ client.
 
 **Input:** `multipart/form-data`, trường `content` không bắt buộc, đính kèm
 qua các trường tệp cùng tên `files`. Có thể gửi `application/json` với
@@ -37,7 +37,7 @@ qua các trường tệp cùng tên `files`. Có thể gửi `application/json` 
     "author": { "id": "<my-user-uuid>", "username": "an", "fullName": "Nguyễn An", "avatarUrl": null },
     "content": "Xin chào mọi người!", "media": [], "privacy": "public", "reactionCount": 0, "commentCount": 0,
     "createdAt": "2026-11-11T08:00:00.000Z", "updatedAt": "2026-11-11T08:00:00.000Z",
-    "permissions": { "canEdit": false, "canDelete": false }
+    "permissions": { "canEdit": true, "canDelete": true }
   }
 }
 ```
@@ -118,6 +118,14 @@ Query qua URL, authorId bắt buộc, bỏ cursor trang đầu; limit tối đa 
 - `cursor` là `nextCursor` của trang trước và chỉ phân trang trong danh sách
   công khai của cùng tác giả.
 
+### PATCH /posts/:postId
+
+JSON gồm `content` và/hoặc `privacy`. Chỉ tác giả được sửa, giữ nguyên tệp.
+Chấp nhận nội dung rỗng nếu có tệp; trả 400 và rollback nếu bài sẽ trống.
+Trả 200 với bài đã cập nhật như GET chi tiết. `permissions` tính theo JWT
+ở từng lượt đọc. Đổi quyền có hiệu lực cho API; URL Cloudinary đã cấp
+trực tiếp không bị thu hồi.
+
 ### API 4 — DELETE /posts/:postId
 
 **Input:** postId UUID trên path, không body.
@@ -128,10 +136,8 @@ Query qua URL, authorId bắt buộc, bỏ cursor trang đầu; limit tối đa 
 { "success": true, "data": { "id": "<post-uuid>", "deleted": true } }
 ```
 
-- [ ] Controller/service
-  - [ ] Gọi `deleteOwnPost()` với user JWT; soft-delete có predicate owner ở DB.
-  - [ ] Phân biệt missing/nonowner/already-deleted, không coi mọi repository false là success.
-  - [ ] Retry bởi chính tác giả giữ deleted true; người khác không được xóa.
+- Lọc tác giả từ JWT tại DB, chỉ cho bài cá nhân. Lặp lại thao tác của tác giả
+  giữ nguyên thời điểm xóa. Không có quyền hoặc không tồn tại trả 404 như PATCH.
 - [ ] FE và kiểm thử
   - [ ] Success loại bài khỏi list/detail; request lỗi giữ dữ liệu và thông báo lỗi.
   - [ ] Test owner/nonowner/retry, bài đã xóa không xuất hiện ở feed/profile/detail.
