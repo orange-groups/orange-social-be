@@ -569,6 +569,10 @@ export const stories = pgTable(
 
     viewCount: integer('view_count').default(0).notNull(),
 
+    caption: text('caption'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createFingerprint: text('create_fingerprint'),
+
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
