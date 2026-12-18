@@ -29,7 +29,7 @@ function hasVideoSignature(buffer: Buffer) {
   );
 }
 
-function hasImageSignature(buffer: Buffer): boolean {
+export function hasImageSignature(buffer: Buffer): boolean {
   return (
     buffer.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE) ||
     buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||

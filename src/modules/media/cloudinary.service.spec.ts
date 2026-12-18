@@ -9,10 +9,12 @@ import { CloudinaryService } from './cloudinary.service';
 
 type UploadCallback = (
   error?: Error,
-  result?: Pick<UploadApiResponse, 'public_id' | 'secure_url'>,
+  result?: Pick<UploadApiResponse, 'public_id' | 'secure_url'> &
+    Partial<Pick<UploadApiResponse, 'resource_type' | 'type' | 'bytes'>>,
 ) => void;
 
 const mockConfigure = jest.fn<void, [unknown]>();
+const mockUrl = jest.fn<string, [string, unknown]>();
 const mockUploadStream = jest.fn<
   PassThrough,
   [UploadApiOptions, UploadCallback]
@@ -21,6 +23,7 @@ const mockUploadStream = jest.fn<
 jest.mock('cloudinary', () => ({
   v2: {
     config: (options: unknown) => mockConfigure(options),
+    url: (id: string, options: unknown) => mockUrl(id, options),
     uploader: {
       upload_stream: (...args: [UploadApiOptions, UploadCallback]) =>
         mockUploadStream(...args),
@@ -41,6 +44,50 @@ function createService(apiSecret = 'test-secret') {
     }),
   );
 }
+
+describe('CloudinaryService: private story images', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('requires authenticated delivery and rejects a public upload response', async () => {
+    mockUploadStream.mockImplementationOnce((options, done) => {
+      expect(options).toMatchObject({
+        type: 'authenticated',
+        overwrite: false,
+      });
+      done(undefined, {
+        public_id: PUBLIC_ID,
+        secure_url: SECURE_URL,
+        resource_type: 'image',
+        type: 'upload',
+        bytes: IMAGE.length,
+      });
+      return new PassThrough();
+    });
+    await expect(
+      createService().uploadManaged(IMAGE, PUBLIC_ID, 'image', 'png'),
+    ).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('signs previews on the server and returns the image bytes', async () => {
+    mockUrl.mockReturnValueOnce('https://fixture.invalid/preview');
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(new Response(new Uint8Array(IMAGE)));
+    await expect(
+      createService().readManaged(PUBLIC_ID, 'image', 'png', true),
+    ).resolves.toEqual(IMAGE);
+    expect(mockUrl).toHaveBeenCalledWith(
+      PUBLIC_ID,
+      expect.objectContaining({
+        type: 'authenticated',
+        secure: true,
+        sign_url: true,
+        width: 280,
+        height: 420,
+      }),
+    );
+  });
+});
 
 describe('CloudinaryService.uploadImage', () => {
   beforeEach(() => {

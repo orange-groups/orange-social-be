@@ -7,6 +7,7 @@ import { UsersModule } from './modules/users/users.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { PostsModule } from './modules/posts/posts.module';
+import { StoriesModule } from './modules/stories/stories.module';
 import { CommentsModule } from './modules/comments/comments.module';
 import { ReactionsModule } from './modules/reactions/reactions.module';
 import { FriendsModule } from './modules/friends/friends.module';
@@ -29,6 +30,7 @@ import { MailModule } from './modules/mail/mail.module';
     ProfileModule,
     FeedModule,
     PostsModule,
+    StoriesModule,
     CommentsModule,
     ReactionsModule,
     FriendsModule,
