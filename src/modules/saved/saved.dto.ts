@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -17,4 +18,7 @@ export class ListSavedDto extends CursorPaginationDto {
   @MinLength(1)
   @MaxLength(100)
   q?: string;
+  @IsOptional()
+  @IsIn(['media', 'text'])
+  filter?: 'media' | 'text';
 }
