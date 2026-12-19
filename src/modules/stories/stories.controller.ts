@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -24,13 +25,14 @@ export class StoriesController {
   ) {
     return this.stories.create(u.sub, dto);
   }
-  @Get() list(
-    @CurrentUser() u: AccessTokenPayload,
-    @Query() query: StoryPageDto,
-  ) {
+  @Header('Cache-Control', 'private, no-store')
+  @Get()
+  list(@CurrentUser() u: AccessTokenPayload, @Query() query: StoryPageDto) {
     return this.stories.list(u.sub, query);
   }
-  @Get(':id') get(
+  @Header('Cache-Control', 'private, no-store')
+  @Get(':id')
+  get(
     @CurrentUser() u: AccessTokenPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
@@ -39,11 +41,13 @@ export class StoriesController {
   @Post(':id/views') view(
     @CurrentUser() u: AccessTokenPayload,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() _dto: DisplayStoryDto,
+    @Body() dto: DisplayStoryDto,
   ) {
-    return this.stories.view(u.sub, id, _dto);
+    return this.stories.view(u.sub, id, dto);
   }
-  @Get(':id/views') viewers(
+  @Header('Cache-Control', 'private, no-store')
+  @Get(':id/views')
+  viewers(
     @CurrentUser() u: AccessTokenPayload,
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: StoryPageDto,

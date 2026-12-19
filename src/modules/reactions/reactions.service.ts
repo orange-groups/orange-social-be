@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
 import { postReactions, posts } from '../../database/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PostsService } from '../posts/posts.service';
+import type { PostReaction } from '../posts/types/post.types';
 
 @Injectable()
 export class ReactionsService {
@@ -13,13 +14,13 @@ export class ReactionsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async setLove(userId: string, postId: string) {
+  async set(userId: string, postId: string, type: PostReaction) {
     const { post, reactionCount, notification } =
       await this.drizzle.db.transaction(async (tx) => {
         const post = await this.postService.lockVisiblePost(tx, userId, postId);
         const [inserted] = await tx
           .insert(postReactions)
-          .values({ postId: post.id, userId, type: 'love' })
+          .values({ postId: post.id, userId, type })
           .onConflictDoNothing({
             target: [postReactions.postId, postReactions.userId],
           })
@@ -27,12 +28,12 @@ export class ReactionsService {
         if (!inserted) {
           await tx
             .update(postReactions)
-            .set({ type: 'love' })
+            .set({ type })
             .where(
               and(
                 eq(postReactions.postId, post.id),
                 eq(postReactions.userId, userId),
-                eq(postReactions.type, 'like'),
+                ne(postReactions.type, type),
               ),
             );
           return {
@@ -61,7 +62,7 @@ export class ReactionsService {
     return {
       postId: post.id,
       reactionCount,
-      currentUserReaction: 'love' as const,
+      currentUserReaction: type,
     };
   }
 

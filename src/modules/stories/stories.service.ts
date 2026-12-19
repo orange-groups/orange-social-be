@@ -27,7 +27,6 @@ type Story = {
   mediaUrl: string;
   viewed: boolean;
   createFingerprint: string | null;
-  storageKey: string;
 };
 @Injectable()
 export class StoriesService {
@@ -36,10 +35,18 @@ export class StoriesService {
     private readonly media: ManagedMediaService,
   ) {}
   private columns(viewer: string) {
-    return sql`s.id,s.author_id as "authorId",json_build_object('id',u.id,'username',u.username,'fullName',u.full_name,'avatarUrl',u.avatar_url) as author,s.caption,s.privacy as audience,s.created_at as "createdAt",s.expires_at as "expiresAt",s.media_url as "mediaUrl",s.create_fingerprint as "createFingerprint",s.storage_key as "storageKey",exists(select 1 from story_views v where v.story_id=s.id and v.viewer_id=${viewer}::uuid) as viewed`;
+    return sql`s.id, s.author_id as "authorId",
+      json_build_object('id',u.id,'username',u.username,'fullName',u.full_name,'avatarUrl',u.avatar_url) as author,
+      s.caption, s.privacy as audience, s.created_at as "createdAt", s.expires_at as "expiresAt",
+      s.media_url as "mediaUrl", s.create_fingerprint as "createFingerprint",
+      exists(select 1 from story_views v where v.story_id=s.id and v.viewer_id=${viewer}::uuid) as viewed`;
   }
   private allowed(viewer: string) {
-    return sql`s.deleted_at is null and s.expires_at>clock_timestamp() and u.deleted_at is null and (s.author_id=${viewer}::uuid or (s.privacy='friends' and exists(select 1 from friendships f where f.user_id=${viewer}::uuid and f.friend_id=s.author_id))) and exists(select 1 from media_assets a where a.parent_id=s.id and a.storage_key=s.storage_key and a.state='attached' and a.purpose='story' and a.type='image')`;
+    return sql`s.deleted_at is null and s.expires_at>clock_timestamp() and u.deleted_at is null
+      and (s.author_id=${viewer}::uuid or (s.privacy='friends' and exists(
+        select 1 from friendships f where f.user_id=${viewer}::uuid and f.friend_id=s.author_id)))
+      and exists(select 1 from media_assets a where a.parent_id=s.id and a.owner_id=s.author_id
+        and a.storage_key=s.storage_key and a.state='attached' and a.purpose='story' and a.type='image')`;
   }
   private response(s: Story) {
     return {
@@ -97,8 +104,11 @@ export class StoriesService {
         .where(and(eq(users.id, viewer), isNull(users.deletedAt)))
         .for('no key update');
       if (!owner) throw new NotFoundException();
-      const [old] = await tx.execute<Story>(
-        sql`select ${this.columns(viewer)} from stories s join users u on u.id=s.author_id where s.id=${dto.requestId}::uuid`,
+      const [old] = await tx.execute<
+        Pick<Story, 'id' | 'authorId' | 'createFingerprint'>
+      >(
+        sql`select id, author_id as "authorId", create_fingerprint as "createFingerprint"
+          from stories where id=${dto.requestId}::uuid`,
       );
       if (old) {
         if (old.authorId !== viewer || old.createFingerprint !== fingerprint)
@@ -116,7 +126,10 @@ export class StoriesService {
         throw new BadRequestException('Story yêu cầu ảnh.');
       const mediaUrl = `/media/assets/${asset.id}/content`;
       await tx.execute(
-        sql`insert into stories(id,author_id,type,media_url,storage_key,caption,privacy,created_at,expires_at,create_fingerprint) select ${dto.requestId}::uuid,${viewer}::uuid,'image',${mediaUrl},${asset.storageKey},${dto.caption || null},${dto.audience}::privacy,t.created,t.created+interval '24 hours',${fingerprint} from (select clock_timestamp() as created) t`,
+        sql`insert into stories(id,author_id,type,media_url,storage_key,caption,privacy,created_at,expires_at,create_fingerprint)
+          select ${dto.requestId}::uuid,${viewer}::uuid,'image',${mediaUrl},${asset.storageKey},
+            ${dto.caption || null},${dto.audience}::privacy,t.created,t.created+interval '24 hours',${fingerprint}
+          from (select clock_timestamp() as created) t`,
       );
       return this.response(await this.lock(tx, viewer, dto.requestId));
     });
@@ -134,7 +147,10 @@ export class StoriesService {
       if (!anchor) throw new BadRequestException('Mốc story không hợp lệ.');
     }
     const rows = await this.drizzle.db.execute<Story>(
-      sql`select ${this.columns(viewer)} from stories s join users u on u.id=s.author_id where ${this.allowed(viewer)} ${cursor ? sql`and (s.created_at,s.id)<(select created_at,id from stories where id=${cursor}::uuid)` : sql``} order by s.created_at desc,s.id desc limit ${limit + 1}`,
+      sql`select ${this.columns(viewer)} from stories s join users u on u.id=s.author_id
+        where ${this.allowed(viewer)}
+        ${cursor ? sql`and (s.created_at,s.id)<(select created_at,id from stories where id=${cursor}::uuid)` : sql``}
+        order by s.created_at desc,s.id desc limit ${limit + 1}`,
     );
     const page = rows.slice(0, limit);
     return {
@@ -150,7 +166,10 @@ export class StoriesService {
       const story = await this.lock(tx, viewer, id);
       if (story.authorId !== viewer) {
         const inserted = await tx.execute(
-          sql`insert into story_views(story_id,viewer_id,viewed_at) select ${id}::uuid,${viewer}::uuid,clock_timestamp() where exists(select 1 from stories where id=${id}::uuid and deleted_at is null and expires_at>clock_timestamp()) on conflict do nothing returning story_id`,
+          sql`insert into story_views(story_id,viewer_id,viewed_at)
+            select ${id}::uuid,${viewer}::uuid,clock_timestamp()
+            where exists(select 1 from stories where id=${id}::uuid and deleted_at is null and expires_at>clock_timestamp())
+            on conflict do nothing returning story_id`,
         );
         if (inserted.length)
           await tx.execute(
@@ -181,7 +200,11 @@ export class StoriesService {
         avatarUrl: string | null;
         viewedAt: string;
       }>(
-        sql`select u.id,u.username,u.full_name as "fullName",u.avatar_url as "avatarUrl",v.viewed_at as "viewedAt" from story_views v join users u on u.id=v.viewer_id where v.story_id=${id}::uuid and u.deleted_at is null ${cursor ? sql`and (v.viewed_at,v.viewer_id)<(select viewed_at,viewer_id from story_views where story_id=${id}::uuid and viewer_id=${cursor}::uuid)` : sql``} order by v.viewed_at desc,v.viewer_id desc limit ${limit + 1}`,
+        sql`select u.id,u.username,u.full_name as "fullName",u.avatar_url as "avatarUrl",v.viewed_at as "viewedAt"
+          from story_views v join users u on u.id=v.viewer_id
+          where v.story_id=${id}::uuid and u.deleted_at is null
+          ${cursor ? sql`and (v.viewed_at,v.viewer_id)<(select viewed_at,viewer_id from story_views where story_id=${id}::uuid and viewer_id=${cursor}::uuid)` : sql``}
+          order by v.viewed_at desc,v.viewer_id desc limit ${limit + 1}`,
       );
       const [count] = await tx.execute<{ total: number }>(
         sql`select count(*)::int as total from story_views v join users u on u.id=v.viewer_id where v.story_id=${id}::uuid and u.deleted_at is null`,
@@ -206,10 +229,9 @@ export class StoriesService {
         .where(eq(users.id, viewer))
         .for('no key update');
       const [row] = await tx.execute<{
-        storageKey: string;
         deletedAt: string | null;
       }>(
-        sql`select storage_key as "storageKey",deleted_at as "deletedAt" from stories where id=${id}::uuid and author_id=${viewer}::uuid for update`,
+        sql`select deleted_at as "deletedAt" from stories where id=${id}::uuid and author_id=${viewer}::uuid for update`,
       );
       if (!row) throw new NotFoundException();
       if (!row.deletedAt) {
@@ -217,11 +239,12 @@ export class StoriesService {
           sql`update stories set deleted_at=clock_timestamp() where id=${id}::uuid`,
         );
         const assets = await tx.execute<{ id: string }>(
-          sql`select id from media_assets where parent_id=${id}::uuid and purpose='story'`,
+          sql`select id from media_assets where parent_id=${id}::uuid
+            and owner_id=${viewer}::uuid and purpose='story'`,
         );
         await this.media.detach(
           tx,
-          assets.map((a) => a.id),
+          assets.map((asset) => asset.id),
         );
       }
       return { id, deleted: true };

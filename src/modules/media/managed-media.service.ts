@@ -408,7 +408,7 @@ export class ManagedMediaService {
     });
     return { id, cancelled: true };
   }
-  async content(userId: string, id: string) {
+  async content(userId: string, id: string, preview = false) {
     const [asset] = await this.drizzle.db
       .select()
       .from(mediaAssets)
@@ -444,6 +444,7 @@ export class ManagedMediaService {
       asset.storageKey,
       asset.type,
       asset.format,
+      preview && asset.purpose === 'story' && asset.type === 'image',
     );
     // Provider I/O does not hold locks. Recheck revocation/expiry before returning bytes.
     const valid = await this.drizzle.db.execute(

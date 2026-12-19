@@ -22,6 +22,8 @@ const ROW = {
 describe('Post comments HTTP', () => {
   let app: INestApplication<App>;
   const create = jest.fn().mockResolvedValue({ comment: ROW, commentCount: 1 });
+  const edit = jest.fn().mockResolvedValue({ id: COMMENT, content: 'Updated' });
+  const remove = jest.fn().mockResolvedValue({ id: COMMENT, deleted: true });
   const list = jest
     .fn()
     .mockResolvedValue({ items: [ROW], hasMore: false, nextCursor: null });
@@ -33,7 +35,7 @@ describe('Post comments HTTP', () => {
       .overrideProvider(AuthSessionService)
       .useValue({ verifyAccessToken: () => Promise.resolve({ sub: USER }) })
       .overrideProvider(CommentsService)
-      .useValue({ create, list })
+      .useValue({ create, list, update: edit, remove })
       .compile();
     app = module.createNestApplication();
     configureHttpApi(app);
@@ -42,7 +44,11 @@ describe('Post comments HTTP', () => {
   beforeEach(() => jest.clearAllMocks());
   afterAll(async () => app.close());
 
-  it('requires authentication on both routes', async () => {
+  it('requires authentication for reads and writes', async () => {
+    await request(app.getHttpServer()).patch(`${ROUTE}/${COMMENT}`).expect(401);
+    await request(app.getHttpServer())
+      .delete(`${ROUTE}/${COMMENT}`)
+      .expect(401);
     await request(app.getHttpServer()).get(ROUTE).expect(401);
     await request(app.getHttpServer())
       .post(ROUTE)
@@ -59,6 +65,7 @@ describe('Post comments HTTP', () => {
       { requestId: COMMENT, content: 'x'.repeat(1001) },
       { requestId: COMMENT, content: 'Hello', authorId: USER },
       { requestId: 'bad', content: 'Hello' },
+      { requestId: COMMENT, content: 'Hello', replyToId: 'invalid' },
     ]) {
       await http
         .post(ROUTE)
@@ -76,6 +83,45 @@ describe('Post comments HTTP', () => {
       .expect(400);
     expect(create).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('scopes replies, edits and deletion to the URL and JWT actor', async () => {
+    const http = request(app.getHttpServer());
+    const reply = { requestId: USER, content: 'Reply', replyToId: COMMENT };
+    await http
+      .post(ROUTE)
+      .set('Authorization', 'Bearer test')
+      .send(reply)
+      .expect(201);
+    expect(create).toHaveBeenCalledWith(USER, POST, reply);
+    await http
+      .get(`${ROUTE}/${COMMENT}/replies`)
+      .set('Authorization', 'Bearer test')
+      .expect(200);
+    expect(list).toHaveBeenCalledWith(USER, POST, { limit: 10 }, COMMENT);
+    const path = `${ROUTE}/${COMMENT}`;
+    await http
+      .patch(path)
+      .set('Authorization', 'Bearer test')
+      .send(reply)
+      .expect(400);
+    await http
+      .patch(path)
+      .set('Authorization', 'Bearer test')
+      .send({ content: '   ', revision: 1 })
+      .expect(400);
+    expect(edit).not.toHaveBeenCalled();
+    await http
+      .patch(path)
+      .set('Authorization', 'Bearer test')
+      .send({ content: ' Updated ', revision: 1 })
+      .expect(200);
+    expect(edit).toHaveBeenCalledWith(USER, POST, COMMENT, {
+      content: 'Updated',
+      revision: 1,
+    });
+    await http.delete(path).set('Authorization', 'Bearer test').expect(200);
+    expect(remove).toHaveBeenCalledWith(USER, POST, COMMENT);
   });
 
   it('lists and creates comments with the JWT account, and trims the text', async () => {

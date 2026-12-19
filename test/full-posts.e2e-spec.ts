@@ -177,7 +177,7 @@ import { ReactionsService } from '../src/modules/reactions/reactions.service';
                     requestId: randomUUID(),
                     content: 'racing',
                   })
-                : instance.module.get(ReactionsService).setLove(B, post.id),
+                : instance.module.get(ReactionsService).set(B, post.id, 'love'),
           ],
         );
         expect(result[0].status).toBe('fulfilled');
@@ -208,7 +208,7 @@ import { ReactionsService } from '../src/modules/reactions/reactions.service';
                     requestId: randomUUID(),
                     content: 'racing delete',
                   })
-                : instance.module.get(ReactionsService).setLove(B, post.id),
+                : instance.module.get(ReactionsService).set(B, post.id, 'love'),
           ],
         );
         expect(result[0]).toMatchObject({ status: 'fulfilled', value: 200 });
