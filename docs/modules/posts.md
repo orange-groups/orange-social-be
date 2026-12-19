@@ -5,7 +5,7 @@
 ## 1. Module dùng để làm gì?
 
 Đã triển khai đăng bài cá nhân (chữ, ảnh, video), liệt kê bài của chính mình
-và liệt kê bài công khai của một tác giả. API chi tiết và xóa vẫn là skeleton.
+và liệt kê bài công khai của một tác giả. Đợt 3 bổ sung chọn đối tượng, sửa và xóa mềm.
 
 ## 2. Trình tự triển khai theo từng API
 
@@ -14,18 +14,17 @@ MVP vẫn yêu cầu đăng nhập. Counts là dữ liệu persisted, không t�
 
 ### API 1 — POST /posts
 
-**Mục đích:** đăng bài của người hiện tại. Mọi bài mới có `privacy: "public"` do
-server đặt; không nhận `privacy`, `authorId`, `groupId` hay URL media từ client.
+**Mục đích:** đăng bài của người hiện tại. Nhận `privacy` tùy chọn (mặc định
+`public`); không nhận `authorId`, `groupId` hay URL media từ client.
 
-**Input:** `multipart/form-data`, trường `content` không bắt buộc, đính kèm
-qua các trường tệp cùng tên `files`. Có thể gửi `application/json` với
-`content` nếu chỉ đăng chữ.
+**Input:** JSON `{requestId, content?, privacy?, assetIds?}` sau khi
+[tải tệp trực tiếp](../DIRECT_UPLOAD_CONTRACT.md). Gửi lại cùng yêu cầu
+với cùng UUIDv4 `requestId` để tránh tạo bài trùng. Vẫn hỗ trợ multipart `files`.
 
 - Nội dung được trim, giữ xuống dòng, tối đa 5.000 ký tự. Chấp nhận bài chỉ có
   tệp (trả `content: null`); từ chối nếu không có cả chữ lẫn tệp.
 - Tối đa 4 ảnh JPEG/PNG/WebP (5 MiB/ảnh) và 1 video MP4/WebM, tổng tối đa 20 MiB.
-- Backend tải tệp lên Cloudinary, sau đó lưu bài và các tệp theo thứ tự gửi
-  trong cùng transaction PostgreSQL. Dùng các bảng hiện có, không cần migration.
+- Backend gắn tệp theo thứ tự gửi trong cùng transaction PostgreSQL với bài viết.
 
 **Output — HTTP `201 Created`:**
 
@@ -37,13 +36,14 @@ qua các trường tệp cùng tên `files`. Có thể gửi `application/json` 
     "author": { "id": "<my-user-uuid>", "username": "an", "fullName": "Nguyễn An", "avatarUrl": null },
     "content": "Xin chào mọi người!", "media": [], "privacy": "public", "reactionCount": 0, "commentCount": 0,
     "createdAt": "2026-11-11T08:00:00.000Z", "updatedAt": "2026-11-11T08:00:00.000Z",
-    "permissions": { "canEdit": false, "canDelete": false }
+    "permissions": { "canEdit": true, "canDelete": true }
   }
 }
 ```
 
-Mỗi mục `media` có `id`, `type` (`image` hoặc `video`) và `url` HTTPS. Chưa
-tự động dọn tệp đã upload nếu một file sau đó hoặc DB gặp lỗi.
+Mỗi mục `media` có `id`, `type` (`image` hoặc `video`) và `url`. Tệp được
+quản lý dùng `/media/assets/:id/content`, cần Bearer. Bài trả về có `revision`
+và `currentUserReaction`. Xem [hợp đồng đầy đủ](../FULL_FEATURE_CONTRACTS.md).
 
 ### API — GET /posts/me
 
@@ -118,6 +118,22 @@ Query qua URL, authorId bắt buộc, bỏ cursor trang đầu; limit tối đa 
 - `cursor` là `nextCursor` của trang trước và chỉ phân trang trong danh sách
   công khai của cùng tác giả.
 
+### POST /posts/lookup
+
+Tra cứu lại quyền xem các bài trên bảng tin. JSON `{ "ids": ["<uuid>", "..."] }`,
+từ 1 đến 50 UUID. Trả 200, `data` là mảng bài viết theo thứ tự ID đầu vào,
+bỏ ID trùng, đã xóa, không tồn tại hoặc không còn quyền xem. Dùng cùng điều
+kiện với GET chi tiết và tải media theo lô. Danh sách Đã lưu dùng API `/saved` riêng.
+
+### PATCH /posts/:postId
+
+JSON yêu cầu `revision` và ít nhất một thay đổi: `content`, `privacy`,
+`mediaIds`, `assetIds` hoặc `mediaOrder`. Chỉ tác giả được sửa, bản cũ trả 409.
+Chấp nhận nội dung rỗng nếu có tệp; trả 400 và rollback nếu bài sẽ trống.
+Trả 200 với bài đã cập nhật như GET chi tiết. `permissions` tính theo JWT
+ở từng lượt đọc. Đổi bài có tệp công khai cũ sang chế độ hạn chế cần
+thay tệp đó bằng tệp được quản lý.
+
 ### API 4 — DELETE /posts/:postId
 
 **Input:** postId UUID trên path, không body.
@@ -128,17 +144,15 @@ Query qua URL, authorId bắt buộc, bỏ cursor trang đầu; limit tối đa 
 { "success": true, "data": { "id": "<post-uuid>", "deleted": true } }
 ```
 
-- [ ] Controller/service
-  - [ ] Gọi `deleteOwnPost()` với user JWT; soft-delete có predicate owner ở DB.
-  - [ ] Phân biệt missing/nonowner/already-deleted, không coi mọi repository false là success.
-  - [ ] Retry bởi chính tác giả giữ deleted true; người khác không được xóa.
+- Lọc tác giả từ JWT tại DB, chỉ cho bài cá nhân. Lặp lại thao tác của tác giả
+  giữ nguyên thời điểm xóa. Không có quyền hoặc không tồn tại trả 404 như PATCH.
 - [ ] FE và kiểm thử
   - [ ] Success loại bài khỏi list/detail; request lỗi giữ dữ liệu và thông báo lỗi.
   - [ ] Test owner/nonowner/retry, bài đã xóa không xuất hiện ở feed/profile/detail.
 
 ## 3. Hàm nội bộ và nghiệm thu
 
-- [ ] `listVisibleByIds()` bounded/batch, lọc quyền và giữ thứ tự IDs cho Feed.
+- [x] `POST /posts/lookup` giới hạn 50 ID, lọc quyền và giữ thứ tự (kiểm thử `post-interactions-pg`).
 - [ ] `listLatestVisible()` dùng asOf + keyset; export PostsService, không export repository cho Feed.
 - [ ] Test batch không N+1 và DB keyset; Comments/Reactions phải cập nhật counts atomic với mutation khi triển khai.
 - [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), ghi kết quả và giới hạn còn lại.

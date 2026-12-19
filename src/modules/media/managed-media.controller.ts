@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
   StreamableFile,
   UploadedFile,
@@ -79,12 +80,13 @@ export class ManagedMediaController {
   @Get(':id/content') async content(
     @CurrentUser() user: AccessTokenPayload,
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('preview') preview: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('Vary', 'Authorization');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    const result = await this.media.content(user.sub, id);
+    const result = await this.media.content(user.sub, id, preview === '1');
     return new StreamableFile(result.bytes, {
       type: result.contentType,
       length: result.bytes.length,

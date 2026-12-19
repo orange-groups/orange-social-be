@@ -5,6 +5,8 @@ Worker 1 implementation contract, 2026-11-29. Existing success/error envelopes a
 ## G2 Posts
 - POST /posts multipart existing `content`, `files`, add `privacy` (public default; public/friends/only_me). PATCH /posts/:postId JSON `{revision:number,content?:string,privacy?:...}`. Full post response adds `revision:number`; permissions reflect actor ownership. Revision required for PATCH; conflict 409, deleted/missing/nonowner 404.
 - DELETE /posts/:postId idempotent owner soft delete -> `{id,deleted:true}`. New private use of legacy public media fails 409 until reuploaded through protected media flow.
+- POST /posts/lookup `{ids:UUID[]}` (1–50) returns currently visible posts in input order, omitting duplicates, inaccessible and missing posts.
+- PUT /posts/:postId/reaction `{type?:"like"|"love"}` defaults to love. DELETE removes the reaction. Both return `{postId,reactionCount,currentUserReaction}`. Switching types does not increment the count or notify again.
 
 ## G3 Comments
 - Existing POST /posts/:postId/comments `{requestId:UUID,content:string,replyToId?:UUID}`; replyToId root or reply, normalized to root. Return `{comment,commentCount}`. Existing requestId retry dedup; changed payload ->409.
@@ -13,7 +15,7 @@ Worker 1 implementation contract, 2026-11-29. Existing success/error envelopes a
 
 ## G4 Saved (including SAVE-04)
 - PUT /saved/:postId -> `{postId,saved:true}` (visible post required); DELETE /saved/:postId -> `{postId,saved:false}` (visibility not needed).
-- GET /saved?q=optional text -> page of `{postId,savedAt,available:boolean,post:PostResponse|null}`. Unavailable rows reveal no author/content/preview. Search only currently visible posts. GET /saved/:postId -> `{postId,saved:boolean}`.
+- GET /saved with optional `q` and `filter=media|text` -> page of `{postId,savedAt,available:boolean,post:PostResponse|null}`. Unavailable rows reveal no author/content/preview. Search and filters apply only to currently visible posts before pagination. GET /saved/:postId -> `{postId,saved:boolean}`.
 
 ## G5 Media / POST-04
 - POST /media/assets multipart `file`, `purpose=post|story`, `requestId:UUID` -> `{id,type,bytes,status}`; server authenticated provider storage only, no storage URL. DELETE /media/assets/:assetId cancels owned unattached upload -> `{id,cancelled:true}`.
@@ -28,6 +30,7 @@ Worker 1 implementation contract, 2026-11-29. Existing success/error envelopes a
 
 ## G7 Stories
 - POST /stories `{requestId:UUID,assetId:UUID,caption?:string,audience:'friends'|'only_me'}` -> story `{id,author,caption,audience,createdAt,expiresAt,mediaUrl,viewed:boolean}`. Exactly one owned protected story image. GET /stories page of accessible active stories (client groups by author); GET /stories/:id rechecks current permission/expiry.
+- GET /media/assets/:assetId/content?preview=1 requests a protected 280×420 thumbnail for story images only. Reading the preview never counts a view.
 - POST /stories/:id/views `{displayed:true}` after image succeeds and active UI -> `{viewed:true}` (self excluded; unique viewer). GET /stories/:id/views owner-only active story -> page user summaries with viewedAt and total count. DELETE /stories/:id -> `{id,deleted:true}`. Expires after 24h from DB successful creation, independent cleanup.
 
 ## G8 Recommended feed (including FEED-07)

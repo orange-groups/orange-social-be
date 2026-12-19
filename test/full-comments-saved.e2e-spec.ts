@@ -236,6 +236,10 @@ type Comment = {
       });
       expect(JSON.stringify(list.body)).not.toContain('Needle');
       expect(JSON.stringify(list.body)).not.toContain('Alice');
+      for (const filter of ['text', 'media'])
+        expect(
+          (await call('get', `/saved?filter=${filter}`, B).expect(200)).body,
+        ).toMatchObject({ data: { items: [] } });
       for (const q of ['Needle', 'Alice'])
         expect(
           (await call('get', `/saved?q=${q}`, B).expect(200)).body,
@@ -246,6 +250,20 @@ type Comment = {
       expect(
         (await call('get', '/saved?q=Needle', B).expect(200)).body,
       ).toMatchObject({ data: { items: [{ postId: id, available: true }] } });
+      expect(
+        (await call('get', '/saved?q=Needle&filter=text', B).expect(200)).body,
+      ).toMatchObject({ data: { items: [{ postId: id }] } });
+      expect(
+        (await call('get', '/saved?filter=media', B).expect(200)).body,
+      ).toMatchObject({ data: { items: [] } });
+      await call('get', '/saved?filter=unknown', B).expect(400);
+      await db.client`INSERT INTO post_media(post_id,type,url,storage_key) VALUES (${id},'image','https://fixture.invalid/public.png','public')`;
+      expect(
+        (await call('get', '/saved?q=Needle&filter=media', B).expect(200)).body,
+      ).toMatchObject({ data: { items: [{ postId: id }] } });
+      expect(
+        (await call('get', '/saved?filter=text', B).expect(200)).body,
+      ).toMatchObject({ data: { items: [] } });
       await call('delete', `/posts/${id}`).expect(200);
       await call('delete', `/saved/${id}`, B).expect(200);
       await call('delete', `/saved/${id}`, B).expect(200);
