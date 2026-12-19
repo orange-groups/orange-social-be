@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   ParseUUIDPipe,
@@ -20,6 +21,7 @@ import { MAX_POST_FILES, MAX_POST_MEDIA_BYTES } from '../media/media.service';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { CreatePostDto } from './dto/create-post.dto';
 import { ListOwnPostsDto, ListPostsDto } from './dto/list-posts.dto';
+import { LookupPostsDto } from './dto/lookup-posts.dto';
 import { PostsService } from './posts.service';
 
 @Controller('posts')
@@ -48,6 +50,15 @@ export class PostsController {
       user.sub,
       dto,
       files?.map(({ buffer }) => buffer) ?? [],
+    );
+  }
+
+  @Post('lookup')
+  @HttpCode(200)
+  lookup(@CurrentUser() user: AccessTokenPayload, @Body() dto: LookupPostsDto) {
+    return this.posts.listVisibleByIds(
+      user.sub,
+      dto.ids.map((id) => id.toLowerCase()),
     );
   }
 

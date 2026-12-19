@@ -233,7 +233,12 @@ export class CloudinaryService {
     }
   }
 
-  async readManaged(publicId: string, type: 'image' | 'video', format: string) {
+  async readManaged(
+    publicId: string,
+    type: 'image' | 'video',
+    format: string,
+    preview = false,
+  ) {
     this.configureUpload();
     const url = cloudinary.url(publicId, {
       resource_type: type,
@@ -241,6 +246,7 @@ export class CloudinaryService {
       sign_url: true,
       secure: true,
       format,
+      ...(preview ? { width: 280, height: 420, crop: 'fill' } : {}),
     });
     const response = await fetch(url, {
       signal: AbortSignal.timeout(15000),

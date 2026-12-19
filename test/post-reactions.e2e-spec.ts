@@ -14,7 +14,7 @@ const ROUTE = `/posts/${POST}/reaction`;
 
 describe('Post reactions HTTP', () => {
   let app: INestApplication<App>;
-  const setLove = jest.fn().mockResolvedValue({
+  const setReaction = jest.fn().mockResolvedValue({
     postId: POST,
     reactionCount: 2,
     currentUserReaction: 'love',
@@ -32,7 +32,7 @@ describe('Post reactions HTTP', () => {
       .overrideProvider(AuthSessionService)
       .useValue({ verifyAccessToken: () => Promise.resolve({ sub: USER }) })
       .overrideProvider(ReactionsService)
-      .useValue({ setLove, remove })
+      .useValue({ set: setReaction, remove })
       .compile();
     app = module.createNestApplication();
     configureHttpApi(app);
@@ -48,7 +48,7 @@ describe('Post reactions HTTP', () => {
       .put('/posts/invalid/reaction')
       .set('Authorization', 'Bearer test')
       .expect(400);
-    expect(setLove).not.toHaveBeenCalled();
+    expect(setReaction).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   });
 
@@ -62,7 +62,7 @@ describe('Post reactions HTTP', () => {
       .delete(ROUTE)
       .set('Authorization', 'Bearer test')
       .expect(200);
-    expect(setLove).toHaveBeenCalledWith(USER, POST);
+    expect(setReaction).toHaveBeenCalledWith(USER, POST, 'love');
     expect(remove).toHaveBeenCalledWith(USER, POST);
     expect(set.body).toMatchObject({
       data: { currentUserReaction: 'love', reactionCount: 2 },
@@ -72,8 +72,25 @@ describe('Post reactions HTTP', () => {
     });
   });
 
+  it('accepts an explicit like but rejects invalid reactions or forged actors', async () => {
+    const put = () =>
+      request(app.getHttpServer())
+        .put(ROUTE)
+        .set('Authorization', 'Bearer test');
+    for (const body of [
+      { type: null },
+      { type: 'invalid' },
+      { userId: USER },
+    ]) {
+      await put().send(body).expect(400);
+    }
+    await put().send({ type: 'like' }).expect(200);
+    expect(setReaction).toHaveBeenCalledTimes(1);
+    expect(setReaction).toHaveBeenCalledWith(USER, POST, 'like');
+  });
+
   it('returns 404 for a hidden or missing post', async () => {
-    setLove.mockRejectedValueOnce(new NotFoundException());
+    setReaction.mockRejectedValueOnce(new NotFoundException());
     await request(app.getHttpServer())
       .put(ROUTE)
       .set('Authorization', 'Bearer test')

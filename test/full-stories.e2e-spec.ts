@@ -76,7 +76,27 @@ type Story = {
         .expect(201);
       return (r.body as { data: Story }).data;
     }
-    it('creates exactly one owned image with server24h expiry, idempotent retry and no provider URL leak', async () => {
+    it('rejects invalid files before upload and prevents attaching cancelled images', async () => {
+      for (const bytes of [
+        Buffer.from('not an image'),
+        IMAGE.subarray(0, 12),
+      ]) {
+        await call('post', '/media/assets')
+          .field('purpose', 'story')
+          .field('requestId', randomUUID())
+          .attach('file', bytes, 'story.png')
+          .expect(415);
+      }
+      expect(cloud.calls).toHaveLength(0);
+      const id = await upload();
+      await call('delete', `/media/assets/${id}`, B).expect(404);
+      await call('delete', `/media/assets/${id}`).expect(200);
+      await call('post', '/stories')
+        .send({ requestId: randomUUID(), assetId: id, audience: 'friends' })
+        .expect(409);
+      expect(await db.client`SELECT id FROM stories`).toHaveLength(0);
+    });
+    it('creates one owned image with 24h expiry, idempotent retry and no provider URL leak', async () => {
       const asset = await upload(),
         id = randomUUID(),
         created = await story(asset, 'friends', id),
@@ -131,12 +151,47 @@ type Story = {
       );
       await call('get', `/stories/${privateStory.id}`, B).expect(404);
       await call('get', privateStory.mediaUrl, B).expect(404);
+      await call('get', `${privateStory.mediaUrl}?preview=1`, B).expect(404);
       expect((await call('get', friends.mediaUrl, B).expect(200)).body).toEqual(
         IMAGE,
       );
       await request(instance.app.getHttpServer())
         .get(`/stories/${friends.id}`)
         .expect(401);
+    });
+    it('paginates by creation time and rejects inaccessible anchors', async () => {
+      const first = await story();
+      const hidden = await story(undefined, 'only_me');
+      const latest = await story();
+      const page = await call('get', '/stories?limit=1', B).expect(200);
+      expect(page.body).toMatchObject({
+        data: { items: [{ id: latest.id }], nextCursor: latest.id },
+      });
+      const next = await call(
+        'get',
+        `/stories?limit=1&cursor=${latest.id}`,
+        B,
+      ).expect(200);
+      expect(next.body).toMatchObject({
+        data: { items: [{ id: first.id }], nextCursor: null },
+      });
+      await call('get', `/stories?cursor=${hidden.id}`, B).expect(400);
+      await call('get', '/stories?limit=51', B).expect(400);
+    });
+    it('withholds the bytes if friendship ends while a preview is downloading', async () => {
+      const created = await story();
+      const read = jest
+        .spyOn(cloud.provider, 'readManaged')
+        .mockImplementationOnce(async () => {
+          await db.client`DELETE FROM friendships WHERE user_id=${B} and friend_id=${A}`;
+          return IMAGE;
+        });
+      try {
+        await call('get', `${created.mediaUrl}?preview=1`, B).expect(404);
+        expect(read).toHaveBeenCalledTimes(1);
+      } finally {
+        read.mockRestore();
+      }
     });
     it('GET alone never records views; displayed true is required, unique concurrent viewer counted once and owner excluded', async () => {
       const created = await story();
@@ -218,6 +273,27 @@ type Story = {
       await media.cleanup(10);
       expect(cloud.objects.size).toBe(0);
       expect(await db.client`SELECT * FROM story_views`).toHaveLength(0);
+    });
+    it('serializes a concurrent delete and view, then stops serving the photo', async () => {
+      const created = await story();
+      const service = instance.module.get(StoriesService);
+      const [deleted, viewed] = await db.race<unknown>(
+        `SELECT id FROM stories WHERE id='${created.id}' FOR UPDATE`,
+        [
+          () => service.remove(A, created.id),
+          () => service.view(B, created.id, { displayed: true }),
+        ],
+      );
+      expect(deleted.status).toBe('fulfilled');
+      if (viewed.status === 'rejected')
+        expect(viewed.reason).toMatchObject({ status: 404 });
+      await call('get', created.mediaUrl, B).expect(404);
+      await call('post', `/stories/${created.id}/views`, B)
+        .send({ displayed: true })
+        .expect(404);
+      const [row] =
+        await db.client`SELECT view_count FROM stories WHERE id=${created.id}`;
+      expect(row.view_count).toBe(viewed.status === 'fulfilled' ? 1 : 0);
     });
     it('unfriend invalidates detail/media/new view while preserving owner view records and delete is owner-only/idempotent', async () => {
       const created = await story();

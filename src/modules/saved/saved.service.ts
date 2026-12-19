@@ -57,8 +57,15 @@ export class SavedService {
           anchor
             ? sql`(${savedPosts.createdAt},${savedPosts.postId}) < (select created_at,post_id from saved_posts where user_id=${userId}::uuid and post_id=${query.cursor}::uuid)`
             : undefined,
-          query.q
-            ? sql`exists (select 1 from posts p join users u on u.id=p.author_id where p.id=${savedPosts.postId} and p.deleted_at is null and p.group_id is null and u.deleted_at is null and (p.author_id=${userId}::uuid or p.privacy='public' or (p.privacy='friends' and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id))) and (strpos(lower(coalesce(p.content,'')),lower(${query.q}))>0 or strpos(lower(u.full_name),lower(${query.q}))>0 or strpos(lower(u.username),lower(${query.q}))>0))`
+          query.q || query.filter
+            ? sql`exists (select 1 from posts p join users u on u.id=p.author_id
+                where p.id=${savedPosts.postId} and p.deleted_at is null
+                  and p.group_id is null and u.deleted_at is null
+                  and (p.author_id=${userId}::uuid or p.privacy='public' or (p.privacy='friends'
+                    and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id)))
+                  ${query.q ? sql`and (strpos(lower(coalesce(p.content,'')),lower(${query.q}))>0 or strpos(lower(u.full_name),lower(${query.q}))>0 or strpos(lower(u.username),lower(${query.q}))>0)` : sql``}
+                  ${query.filter ? sql`and exists(select 1 from post_media m where m.post_id=p.id and (p.privacy='public' or m.url like '/media/assets/%')) = ${query.filter === 'media'}` : sql``}
+              )`
             : undefined,
         ),
       )
@@ -75,7 +82,7 @@ export class SavedService {
     );
     return {
       items: page
-        .filter((row) => !query.q || visible.has(row.postId))
+        .filter((row) => (!query.q && !query.filter) || visible.has(row.postId))
         .map((row) => ({
           postId: row.postId,
           savedAt: row.createdAt.toISOString(),
