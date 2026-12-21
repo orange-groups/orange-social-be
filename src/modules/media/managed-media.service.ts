@@ -11,7 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
-import { mediaAssets, users } from '../../database/schema';
+import { mediaAssets, postMedia, posts, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { CloudinaryService } from './cloudinary.service';
 import { decodeMedia } from './file-validation';
@@ -408,6 +408,49 @@ export class ManagedMediaService {
     });
     return { id, cancelled: true };
   }
+  private async publicPostAsset(id: string) {
+    const [asset] = await this.drizzle.db
+      .select({
+        storageKey: mediaAssets.storageKey,
+        type: mediaAssets.type,
+        format: mediaAssets.format,
+      })
+      .from(mediaAssets)
+      .innerJoin(postMedia, eq(postMedia.id, mediaAssets.id))
+      .innerJoin(posts, eq(posts.id, postMedia.postId))
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .where(
+        and(
+          eq(mediaAssets.id, id),
+          eq(mediaAssets.state, 'attached'),
+          eq(mediaAssets.purpose, 'post'),
+          eq(mediaAssets.parentId, posts.id),
+          eq(mediaAssets.ownerId, posts.authorId),
+          eq(mediaAssets.storageKey, postMedia.storageKey),
+          eq(posts.privacy, 'public'),
+          isNull(posts.groupId),
+          isNull(posts.deletedAt),
+          isNull(users.deletedAt),
+        ),
+      );
+    if (!asset) throw new NotFoundException();
+    return asset;
+  }
+
+  async publicPostContent(id: string) {
+    const asset = await this.publicPostAsset(id);
+    const bytes = await this.cloud.readManaged(
+      asset.storageKey,
+      asset.type,
+      asset.format,
+      false,
+    );
+    // The author can remove the attachment or change privacy during provider I/O.
+    const current = await this.publicPostAsset(id);
+    if (current.storageKey !== asset.storageKey) throw new NotFoundException();
+    return this.mediaContent(asset, bytes);
+  }
+
   async content(userId: string, id: string, preview = false) {
     const [asset] = await this.drizzle.db
       .select()
@@ -455,6 +498,13 @@ export class ManagedMediaService {
       .from(users)
       .where(and(eq(users.id, userId), isNull(users.deletedAt)));
     if (!viewer || !valid.length) throw new NotFoundException();
+    return this.mediaContent(asset, bytes);
+  }
+
+  private mediaContent(
+    asset: Pick<typeof mediaAssets.$inferSelect, 'type' | 'format'>,
+    bytes: Buffer,
+  ) {
     return {
       bytes,
       contentType:

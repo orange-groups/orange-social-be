@@ -65,6 +65,23 @@ export class UserSessionRepository {
       .where(eq(users.id, id));
   }
 
+  async verifyEmail(id: string, email: string, tokenVersion: number) {
+    const result = await this.drizzle.db
+      .update(users)
+      .set({ isEmailVerified: true, updatedAt: new Date() })
+      .where(
+        and(
+          eq(users.id, id),
+          eq(users.email, email),
+          eq(users.tokenVersion, tokenVersion),
+          eq(users.isEmailVerified, false),
+          isNull(users.deletedAt),
+        ),
+      )
+      .returning({ id: users.id });
+    return result.length === 1;
+  }
+
   async replacePassword(
     expected: Pick<SessionUserRecord, 'id' | 'passwordHash' | 'tokenVersion'>,
     passwordHash: string,

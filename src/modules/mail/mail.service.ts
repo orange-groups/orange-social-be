@@ -8,6 +8,7 @@ import type {
   PasswordResetMailInput,
   SentMail,
   TransactionalMailInput,
+  VerificationMailInput,
 } from './types/mail.types';
 
 const RESEND_URL = 'https://api.resend.com/emails';
@@ -29,6 +30,15 @@ export class MailService {
       subject: 'Orange Social - Đặt lại mật khẩu',
       text: `Bạn đã yêu cầu đặt lại mật khẩu.\n\nTruy cập liên kết: ${input.resetUrl}\n\nLiên kết hết hạn sau 15 phút. Nếu bạn không gửi yêu cầu này, hãy bỏ qua email.`,
       idempotencyKey: `password-reset/${input.requestId}`,
+    });
+  }
+
+  sendVerificationCode(input: VerificationMailInput): Promise<SentMail> {
+    return this.sendTransactionalEmail({
+      to: input.to,
+      subject: 'Orange Social - Xác minh địa chỉ email',
+      text: `Mã xác minh email của bạn là:\n\n${input.code}\n\nMã dùng một lần và có hiệu lực trong ${input.expiresInMinutes} phút. Chỉ nhập mã trên Orange Social. Không chia sẻ mã với bất kỳ ai.\n\nNếu bạn không gửi yêu cầu này, hãy bỏ qua email.`,
+      idempotencyKey: `verify-email/${input.requestId}`,
     });
   }
 

@@ -6,7 +6,9 @@
 
 Dựng và gửi email qua Resend cho module khác. Auth vẫn sở hữu token, cooldown
 và thu hồi session. **Không có API gửi email public.** `MailService` gửi email
-đặt lại mật khẩu bằng HTTPS, không phụ thuộc SMTP hay SDK bổ sung.
+đặt lại mật khẩu và mã xác minh email bằng HTTPS. `sendVerificationCode`
+nhận địa chỉ tài khoản, mã, số phút hiệu lực và `requestId` từ Auth.
+Mã chỉ có trong nội dung thư; khóa chống gửi trùng dùng `verify-email/<requestId>`.
 
 Backend đọc `RESEND_API_KEY` (quyền **Sending access**) và `MAIL_FROM`. Sender
 test `onboarding@resend.dev` chỉ dùng cho tài khoản Resend của bạn và các địa

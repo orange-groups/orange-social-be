@@ -41,7 +41,14 @@ không đổi chiến lược session hoặc thêm role framework trong task kh�
   - [ ] Trả access token trong data; refresh token chỉ qua Set-Cookie HttpOnly, không JSON/localStorage.
 - [ ] FE và kiểm thử
   - [ ] Gửi credentials: include, giữ access token trong memory.
-  - [ ] Test validation/email conflict và cookie; không điều hướng sang xác minh email giả vì chưa có API OTP.
+  - [ ] Test validation/email conflict và cookie; sau khi tạo phiên, giao diện yêu cầu mã xác minh.
+
+### Xác minh email sau khi tạo phiên
+
+- `POST /auth/verify-email/request` dùng Bearer JWT và body `{}`. Máy chủ lấy địa chỉ từ tài khoản đang hoạt động. Trả `200` với `data: { status, retryAfterSeconds }`. `sent` khi Resend nhận yêu cầu và mã đã được kích hoạt, `cooldown` khi cần đợi, `verified` nếu đã xác minh. Giới hạn một lần mỗi 60 giây và 5 yêu cầu mỗi giờ cho từng tài khoản.
+- `POST /auth/verify-email` dùng Bearer JWT và body `{ "code": "012345" }`. Trả `200` với `data: { isEmailVerified: true }` sau khi lưu vào `users.is_email_verified`. Sai mã, mã đã dùng hoặc hết hạn trả `400`. Tài khoản thay đổi trong lúc xác minh có thể trả `409`. Lỗi dịch vụ trả `503`.
+- Mã gồm 6 chữ số, có hiệu lực 10 phút và bị hủy sau 5 lần nhập sai. Redis lưu HMAC gắn với tài khoản, phiên bản token và email. Gửi lại thành công thay mã cũ. Không ghi mã vào URL hoặc log.
+- Dùng lại `JWT_ACCESS_SECRET`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `RESEND_API_KEY` và `MAIL_FROM`. Không cần migration. Xác minh có thể thực hiện sau từ hồ sơ; không thay đổi quyền đăng nhập và phiên hiện có.
 
 ### API 2 — POST /auth/login
 
