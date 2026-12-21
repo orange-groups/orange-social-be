@@ -55,6 +55,85 @@ import { ReactionsService } from '../src/modules/reactions/reactions.service';
         }
       ).data;
     };
+    it('paginates public personal posts and never grants a guest member permissions', async () => {
+      const guest = request(instance.app.getHttpServer());
+      const older = await create();
+      const friends = await create('friends');
+      const own = await create('only_me');
+      const removed = await create();
+      await call('delete', `/posts/${removed.id}`).expect(200);
+      const group = await create();
+      const groupId = randomUUID();
+      await db.client`INSERT INTO groups(id,owner_id,name) VALUES (${groupId},${A},'Group')`;
+      await db.client`UPDATE posts SET group_id=${groupId} WHERE id=${group.id}`;
+      const newer = randomUUID();
+      await call('post', '/posts', B)
+        .send({ requestId: newer, content: 'Newer post' })
+        .expect(201);
+      await call('put', `/posts/${older.id}/reaction`, B)
+        .send({ type: 'love' })
+        .expect(200);
+      const first = await guest.get('/public/posts?limit=1').expect(200);
+      expect(first.body).toMatchObject({
+        data: { items: [{ id: newer }], nextCursor: newer, hasMore: true },
+      });
+      const next = await guest.get(`/public/posts?cursor=${newer}`).expect(200);
+      expect(next.body).toMatchObject({
+        data: { items: [{ id: older.id }], hasMore: false, nextCursor: null },
+      });
+      const byAuthor = await guest
+        .get(`/public/posts?authorId=${A}`)
+        .expect(200);
+      expect(byAuthor.body).toMatchObject({
+        data: { items: [{ id: older.id }] },
+      });
+      const detail = await guest.get(`/public/posts/${older.id}`).expect(200);
+      expect(detail.body).toMatchObject({
+        data: {
+          id: older.id,
+          reactionCount: 1,
+          currentUserReaction: null,
+          permissions: { canEdit: false, canDelete: false },
+        },
+      });
+      for (const post of [friends, own, group, removed]) {
+        await guest.get(`/public/posts/${post.id}`).expect(404);
+      }
+      await guest.get('/public/posts?limit=51').expect(400);
+      await guest.get('/public/posts?cursor=invalid').expect(400);
+      await guest.get(`/public/posts?viewerId=${A}`).expect(400);
+      await guest.post('/posts').send({ content: 'guest' }).expect(401);
+      await guest.put(`/posts/${older.id}/reaction`).expect(401);
+      await guest.post(`/posts/${older.id}/comments`).expect(401);
+    });
+    it('exposes only the public profile and hides a deleted author everywhere', async () => {
+      const guest = request(instance.app.getHttpServer());
+      const post = await create();
+      const profile = await guest.get(`/public/profile/${A}`).expect(200);
+      const data = (profile.body as { data: Record<string, unknown> }).data;
+      expect(data).toMatchObject({
+        id: A,
+        relationship: { status: 'none', requestId: null },
+      });
+      for (const field of [
+        'email',
+        'passwordHash',
+        'dateOfBirth',
+        'refreshTokenHash',
+      ]) {
+        expect(data).not.toHaveProperty(field);
+      }
+      await guest.get('/profile/me').expect(401);
+      await db.client`UPDATE users SET deleted_at=now() WHERE id=${A}`;
+      try {
+        await guest.get(`/public/profile/${A}`).expect(404);
+        await guest.get(`/public/posts/${post.id}`).expect(404);
+        const feed = await guest.get('/public/posts').expect(200);
+        expect(feed.body).toMatchObject({ data: { items: [] } });
+      } finally {
+        await db.client`UPDATE users SET deleted_at=null WHERE id=${A}`;
+      }
+    });
     it('enforces owner edits/deletes, increments revision, preserves creation ordering and rejects stale/empty edits', async () => {
       const post = await create();
       await call('patch', `/posts/${post.id}`, B)

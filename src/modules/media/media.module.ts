@@ -1,5 +1,8 @@
 import { ManagedMediaService } from './managed-media.service';
-import { ManagedMediaController } from './managed-media.controller';
+import {
+  ManagedMediaController,
+  PublicMediaController,
+} from './managed-media.controller';
 import { Module } from '@nestjs/common';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
@@ -10,7 +13,7 @@ import { MediaUploadRepository } from './repositories/media-upload.repository';
 
 @Module({
   imports: [AuthModule],
-  controllers: [MediaController, ManagedMediaController],
+  controllers: [MediaController, ManagedMediaController, PublicMediaController],
   providers: [
     MediaService,
     ManagedMediaService,

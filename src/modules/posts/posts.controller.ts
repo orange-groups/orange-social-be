@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   Patch,
@@ -20,9 +21,30 @@ import type { AccessTokenPayload } from '../auth/auth-session.service';
 import { MAX_POST_FILES, MAX_POST_MEDIA_BYTES } from '../media/media.service';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { CreatePostDto } from './dto/create-post.dto';
-import { ListOwnPostsDto, ListPostsDto } from './dto/list-posts.dto';
+import {
+  ListOwnPostsDto,
+  ListPostsDto,
+  ListPublicPostsDto,
+} from './dto/list-posts.dto';
 import { LookupPostsDto } from './dto/lookup-posts.dto';
 import { PostsService } from './posts.service';
+
+@Controller('public/posts')
+export class PublicPostsController {
+  constructor(private readonly posts: PostsService) {}
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  list(@Query() query: ListPublicPostsDto) {
+    return this.posts.listPublicPosts(query);
+  }
+
+  @Get(':postId')
+  @Header('Cache-Control', 'no-store')
+  getById(@Param('postId', ParseUUIDPipe) postId: string) {
+    return this.posts.getVisiblePost(null, postId);
+  }
+}
 
 @Controller('posts')
 @UseGuards(JwtAuthGuard)

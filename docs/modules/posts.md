@@ -9,8 +9,20 @@ và liệt kê bài công khai của một tác giả. Đợt 3 bổ sung chọn
 
 ## 2. Trình tự triển khai theo từng API
 
-Mọi API yêu cầu Bearer. Privacy giữ `public | friends | only_me`; public trong
-MVP vẫn yêu cầu đăng nhập. Counts là dữ liệu persisted, không tự tăng khi đọc.
+Các API `/posts` yêu cầu Bearer. Privacy giữ `public | friends | only_me`.
+Counts là dữ liệu persisted, không tự tăng khi đọc.
+
+### Đọc không cần đăng nhập
+
+- `GET /public/posts?authorId=&limit=&cursor=`: các tham số đều tùy chọn.
+  Lọc theo UUID tác giả nếu có; mặc định 10 bài, tối đa 50, mới nhất trước
+  (`createdAt DESC, id DESC`). Dùng `nextCursor` (UUID) cho trang tiếp theo.
+- `GET /public/posts/:postId`: chỉ trả bài cá nhân `public` còn hoạt động
+  của tài khoản chưa xóa. Bài nhóm, đã xóa, bạn bè hoặc riêng tư trả `404`
+  và không xuất hiện trong danh sách.
+- Cùng DTO bài viết, `currentUserReaction: null`, không có quyền sửa/xóa.
+  Dùng URL [media công khai](media.md) trong phản hồi. Các thao tác đăng bài,
+  tương tác và xem danh sách bình luận vẫn yêu cầu đăng nhập.
 
 ### API 1 — POST /posts
 

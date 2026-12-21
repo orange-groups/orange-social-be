@@ -33,6 +33,33 @@ export class PrepareAssetDto {
   @IsInt() @Min(1) @Max(20 * 1024 * 1024) bytes!: number;
 }
 export class CompleteAssetDto {}
+function streamAsset(
+  response: Response,
+  result: { bytes: Buffer; contentType: string },
+) {
+  response.setHeader('Cache-Control', 'private, no-store');
+  response.setHeader('Vary', 'Authorization');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  return new StreamableFile(result.bytes, {
+    type: result.contentType,
+    length: result.bytes.length,
+    disposition: 'inline',
+  });
+}
+
+@Controller('media/public/assets')
+export class PublicMediaController {
+  constructor(private readonly media: ManagedMediaService) {}
+
+  @Get(':id/content')
+  async content(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return streamAsset(response, await this.media.publicPostContent(id));
+  }
+}
+
 @Controller('media/assets')
 @UseGuards(JwtAuthGuard)
 export class ManagedMediaController {
@@ -83,14 +110,7 @@ export class ManagedMediaController {
     @Query('preview') preview: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {
-    response.setHeader('Cache-Control', 'private, no-store');
-    response.setHeader('Vary', 'Authorization');
-    response.setHeader('X-Content-Type-Options', 'nosniff');
     const result = await this.media.content(user.sub, id, preview === '1');
-    return new StreamableFile(result.bytes, {
-      type: result.contentType,
-      length: result.bytes.length,
-      disposition: 'inline',
-    });
+    return streamAsset(response, result);
   }
 }
