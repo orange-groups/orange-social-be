@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -25,6 +26,17 @@ import { AttachProfileAssetDto } from './dto/attach-profile-asset.dto';
 import { CompleteProfileImageDto } from './dto/complete-profile-image.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ProfileService } from './profile.service';
+
+@Controller('public/profile')
+export class PublicProfileController {
+  constructor(private readonly profile: ProfileService) {}
+
+  @Get(':userId')
+  @Header('Cache-Control', 'no-store')
+  getById(@Param('userId', ParseUUIDPipe) userId: string) {
+    return this.profile.getProfile(null, userId);
+  }
+}
 
 @Controller('profile')
 @UseGuards(JwtAuthGuard)

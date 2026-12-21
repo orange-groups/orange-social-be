@@ -12,6 +12,9 @@ import { TrustedOriginGuard } from '../../common/guards/trusted-origin.guard';
 import { UserSessionRepository } from './repositories/user-session.repository';
 import { PasswordRecoveryController } from './password-recovery.controller';
 import { PasswordRecoveryService } from './password-recovery.service';
+import { EmailVerificationController } from './email-verification.controller';
+import { EmailVerificationService } from './email-verification.service';
+import { VerificationCodeRepository } from './repositories/verification-code.repository';
 
 @Module({
   imports: [ConfigModule, DatabaseModule, JwtModule.register({}), MailModule],
@@ -19,6 +22,7 @@ import { PasswordRecoveryService } from './password-recovery.service';
     AuthController,
     AuthSessionController,
     PasswordRecoveryController,
+    EmailVerificationController,
   ],
   providers: [
     AuthService,
@@ -27,6 +31,8 @@ import { PasswordRecoveryService } from './password-recovery.service';
     JwtAuthGuard,
     TrustedOriginGuard,
     PasswordRecoveryService,
+    EmailVerificationService,
+    VerificationCodeRepository,
   ],
   // Other modules: import AuthModule, then @UseGuards(JwtAuthGuard)
   exports: [AuthService, AuthSessionService, JwtAuthGuard],

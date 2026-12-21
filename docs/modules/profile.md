@@ -8,6 +8,10 @@ Xem/sửa hồ sơ và cập nhật avatar. Dùng bảng users, FriendsService �
 và MediaService để xử lý ảnh. `GET /profile/me`, `PATCH /profile/me` và API
 cập nhật avatar/ảnh bìa và xem hồ sơ công khai bên dưới đã triển khai.
 
+`GET /public/profile/:userId` không cần Bearer. Trả các trường hồ sơ công khai
+như `GET /profile/:userId`, với `relationship: {status: "none", requestId: null}`.
+Không trả email, ngày sinh hay dữ liệu phiên. Hồ sơ đã xóa trả `404`.
+
 ### Cập nhật ảnh đại diện — POST /profile/me/avatar
 
 - Yêu cầu Bearer token và `multipart/form-data`, chỉ một trường `file`

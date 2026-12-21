@@ -77,7 +77,7 @@ export class ProfileService {
   }
 
   async getProfile(
-    viewerId: string,
+    viewerId: string | null,
     userId: string,
   ): Promise<ProfileResponseDto> {
     const [row] = await this.drizzle.db
@@ -89,7 +89,9 @@ export class ProfileService {
 
     const [friendCount, relationship] = await Promise.all([
       this.friends.countFriends(row.id),
-      this.friends.getRelationship(viewerId, row.id),
+      viewerId === null
+        ? { status: 'none' as const, requestId: null }
+        : this.friends.getRelationship(viewerId, row.id),
     ]);
     return {
       id: row.id,

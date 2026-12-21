@@ -8,7 +8,7 @@
 - Không thêm bảng thành phần, danh sách file hoặc phần chuẩn bị dài nếu không cần. Đặt ràng buộc cần thiết ngay trong API liên quan.
 - Mail mô tả hàm nội bộ, không tạo API gửi email public. Chat tách REST và socket; HTTP interceptor không tự bọc socket ack.
 - JSON là ví dụ minh họa, không phải dữ liệu thật; `<...>` là placeholder phải thay bằng UUID/token/cursor hợp lệ khi thử. Query JSON chỉ mô tả các tham số URL, không phải GET body.
-- API còn 501 chỉ có contract khung; output success là mục tiêu triển khai. Comments/Reactions/Chat chưa chốt contract phải ghi rõ đề xuất và duyệt trước khi viết code.
+- API còn 501 chỉ có contract khung; output success là mục tiêu triển khai. Với các luồng đã tích hợp, ưu tiên [hợp đồng tính năng](../FULL_FEATURE_CONTRACTS.md) và [hợp đồng tải trực tiếp](../DIRECT_UPLOAD_CONTRACT.md) thay cho ví dụ cũ.
 - Bảng API, hiện trạng và ràng buộc giữ vai trò tham chiếu; không tự coi một route/DTO khung là chức năng đã xong.
 - Khi hoàn tất, ghi người thực hiện, commit, lệnh/kết quả kiểm tra và giới hạn còn lại ngay dưới checklist module.
 
@@ -20,25 +20,27 @@ Tài liệu bàn giao để triển khai nghiệp vụ, **không phải xác nh�
 
 | Module | Hiện trạng | Hướng dẫn |
 | --- | --- | --- |
-| Auth | Có nghiệp vụ đăng ký/session/recovery qua Resend | [auth.md](auth.md) |
-| Media | API, adapter và repository khung; chưa có SDK Cloudinary | [media.md](media.md) |
-| Profile | API/DTO khung, service trả 501 | [profile.md](profile.md) |
-| Notifications | API/repository khung; gateway mẫu chưa bảo mật | [notifications.md](notifications.md) |
-| Friends | API/repository khung | [friends.md](friends.md) |
-| Users | API tìm kiếm khung | [users.md](users.md) |
-| Posts | API/repository/visibility khung | [posts.md](posts.md) |
-| Feed | API và contract provider khung, chưa có provider thật | [feed.md](feed.md) |
-| Mail | Resend Email API, đã nối khôi phục mật khẩu | [mail.md](mail.md) |
-| Comments | Controller/service rỗng, chưa có endpoint | [comments.md](comments.md) |
-| Reactions | Controller/service rỗng, chưa có endpoint | [reactions.md](reactions.md) |
-| Chat | Controller/service rỗng, gateway Hello world | [chat.md](chat.md) |
+| Auth | Đăng ký, phiên, xác minh email và khôi phục mật khẩu | [auth.md](auth.md) |
+| Media | Tải có chữ ký Cloudinary, xác minh tệp, kiểm tra quyền khi đọc | [media.md](media.md) |
+| Profile | Hồ sơ cá nhân, ảnh đại diện/bìa, hồ sơ công khai cho khách | [profile.md](profile.md) |
+| Notifications | Danh sách, số chưa đọc, đánh dấu đã đọc, Socket.IO có xác thực | [notifications.md](notifications.md) |
+| Friends | Lời mời và quản lý quan hệ bạn bè | [friends.md](friends.md) |
+| Users | Tìm kiếm người dùng | [users.md](users.md) |
+| Posts | Tạo, sửa, xóa, ba mức quyền xem, liên kết và danh sách công khai | [posts.md](posts.md) |
+| Feed | Bạn bè theo thời gian, đề xuất theo điểm, ẩn và hoàn tác | [feed.md](feed.md) |
+| Mail | Resend Email API cho mã xác minh và đặt lại mật khẩu | [mail.md](mail.md) |
+| Comments | Bình luận, trả lời, sửa theo phiên bản, xóa theo quyền | [comments.md](comments.md) |
+| Reactions | Thích, Yêu thích, chuyển và gỡ cảm xúc | [reactions.md](reactions.md) |
+| Chat | Trò chuyện 1–1, lịch sử, trạng thái đọc và Socket.IO | [chat.md](chat.md) |
+| Saved | Lưu riêng theo tài khoản, tìm kiếm, lọc và kiểm tra lại quyền | [G4](../FULL_FEATURE_CONTRACTS.md#g4-saved-including-save-04) |
+| Stories | Tin ảnh 24 giờ, người xem và quyền truy cập | [stories.md](stories.md) |
 
-Các module skeleton có route hợp lệ hiện trả **501**, không phải dữ liệu thành công. Comments/reactions/chat chưa có REST contract. Database/common/config là hạ tầng dùng chung, không phải module nghiệp vụ mới cần scaffold lại.
+`POST /media/upload-signature` và `POST /profile/me/avatar/complete` là hai route cũ còn trả **501**. UI dùng `/media/assets/prepare` → tải lên Cloudinary → `/media/assets/:id/complete`, rồi gắn `assetId` vào hồ sơ. Xem [bằng chứng kiểm thử](../FULL_VERIFICATION.md) để phân biệt tích hợp cục bộ với kiểm tra trên dịch vụ thật.
 
 ## Quy ước chung
 
 - NestJS 11 + PostgreSQL + **Drizzle**. Dùng `DrizzleService` và `src/database/schema.ts`; không triển khai theo Prisma placeholder.
-- Route chưa có prefix `/api/v1`. API nghiệp vụ phải import AuthModule và dùng JwtAuthGuard, actor lấy từ token.
+- Route chưa có prefix `/api/v1`. API thành viên dùng JwtAuthGuard, actor lấy từ token. Các API [đọc công khai](../FULL_FEATURE_CONTRACTS.md#public-reading) chỉ trả dữ liệu dành cho khách.
 - Controller trả dữ liệu bên trong `data`; interceptor bọc `{ success: true, data }`. Lỗi giữ envelope `{ success: false, error: { code, message, details } }` hiện tại.
 - UUID cho ID; timestamp UTC ISO 8601; không trả hash/token/email/ngày sinh qua DTO công khai.
 - Pagination: `{ items, nextCursor, hasMore }`, limit mặc định 10, tối đa 50; cursor tối đa 4096 ký tự. Implement helper cursor hiện có trước khi dùng: version/kind/filter/viewer binding khi phù hợp, validate payload và keyset thời gian + ID.
@@ -46,7 +48,7 @@ Các module skeleton có route hợp lệ hiện trả **501**, không phải d�
 - Service sở hữu quy tắc/quyền/transaction, repository sở hữu SQL. Gọi service export của module khác, không truy cập repository nội bộ của nhau.
 - Chỉ inject dependency khi triển khai thật; bỏ/narrow ESLint allowance `_parameter` tại các hàm đã dùng tham số.
 
-## Checklist thứ tự triển khai
+## Checklist thứ tự triển khai ban đầu (lưu để đối chiếu)
 
 - [ ] Chốt module được phép làm, DB thật, quy trình migration và các thay đổi cần duyệt.
 - [ ] Hoàn thành cursor helpers và notifications persistence.

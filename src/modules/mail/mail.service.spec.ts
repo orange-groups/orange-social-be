@@ -26,6 +26,26 @@ describe('Resend mail adapter', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('sends the verification code only in the email body and preserves leading zeros', async () => {
+    fetchMock.mockResolvedValue(Response.json({ id: 'message-2' }));
+    await createService().sendVerificationCode({
+      to: INPUT.to,
+      code: '012345',
+      requestId: INPUT.requestId,
+      expiresInMinutes: 10,
+    });
+    const [, request] = fetchMock.mock.calls[0];
+    expect(request?.headers).toMatchObject({
+      'Idempotency-Key': 'verify-email/test-request-id',
+    });
+    if (typeof request?.body !== 'string') throw new Error('Missing body');
+    expect(JSON.parse(request.body)).toMatchObject({
+      to: INPUT.to,
+      subject: 'Orange Social - Xác minh địa chỉ email',
+      text: expect.stringMatching(/012345.*10 phút/s) as unknown,
+    });
+  });
+
   it('sends plain text with a bounded request and stable idempotency key', async () => {
     fetchMock.mockResolvedValue(Response.json({ id: 'message-1' }));
     await expect(createService().sendPasswordReset(INPUT)).resolves.toEqual({

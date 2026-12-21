@@ -4,6 +4,13 @@ export interface PasswordResetMailInput {
   requestId: string;
 }
 
+export interface VerificationMailInput {
+  to: string;
+  code: string;
+  expiresInMinutes: number;
+  requestId: string;
+}
+
 export interface TransactionalMailInput {
   to: string;
   subject: string;
