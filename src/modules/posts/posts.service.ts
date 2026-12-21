@@ -10,6 +10,7 @@ import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
 import type { UpdatePostDto } from './dto/update-post.dto';
 import type { CreatePostDto } from './dto/create-post.dto';
+import type { ListPublicPostsDto } from './dto/list-posts.dto';
 import type {
   DeletedPostResponseDto,
   PostResponseDto,
@@ -74,8 +75,18 @@ export class PostsService {
     };
   }
 
+  async listPublicPosts(
+    query: ListPublicPostsDto,
+  ): Promise<Page<PostResponseDto>> {
+    const page = await this.repository.listPublicPosts(query, query.authorId);
+    return {
+      ...page,
+      items: page.items.map((post) => this.toPostResponse(post, null)),
+    };
+  }
+
   async getVisiblePost(
-    viewerId: string,
+    viewerId: string | null,
     postId: string,
   ): Promise<PostResponseDto> {
     const post = await this.repository.findVisiblePost(viewerId, postId);
@@ -151,17 +162,25 @@ export class PostsService {
 
   private toPostResponse(
     record: PostRecord,
-    viewerId?: string,
+    viewerId: string | null,
   ): PostResponseDto {
+    const media =
+      record.privacy === 'public'
+        ? record.media
+        : record.media.filter((m) => m.url.startsWith('/media/assets/'));
     return {
       id: record.id,
       revision: record.revision ?? 1,
       author: record.author,
       content: record.content,
       media:
-        record.privacy === 'public'
-          ? record.media
-          : record.media.filter((m) => m.url.startsWith('/media/assets/')),
+        viewerId === null
+          ? media.map((item) =>
+              item.url.startsWith('/media/assets/')
+                ? { ...item, url: `/media/public/assets/${item.id}/content` }
+                : item,
+            )
+          : media,
       privacy: record.privacy,
       reactionCount: record.reactionCount,
       currentUserReaction: record.currentUserReaction ?? null,

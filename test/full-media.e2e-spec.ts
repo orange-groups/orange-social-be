@@ -85,6 +85,35 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
         }
       ).data;
     }
+    it('serves guest media only while attached to a public post, including during provider I/O', async () => {
+      const guest = request(instance.app.getHttpServer());
+      const id = await upload();
+      const url = `/media/public/assets/${id}/content`;
+      await guest.get(url).expect(404);
+      const created = await post([id], 'friends');
+      await guest.get(url).expect(404);
+      await call('patch', `/posts/${created.id}`)
+        .send({ revision: 1, privacy: 'public' })
+        .expect(200);
+      const detail = await guest.get(`/public/posts/${created.id}`).expect(200);
+      expect(detail.body).toMatchObject({ data: { media: [{ id, url }] } });
+      const image = await guest.get(url).expect(200);
+      expect(image.body).toEqual(IMAGE);
+      expect(image.headers['cache-control']).toContain('no-store');
+      const original = cloud.provider.readManaged;
+      jest
+        .spyOn(cloud.provider, 'readManaged')
+        .mockImplementationOnce(async (...args) => {
+          const bytes = await original(...args);
+          await call('patch', `/posts/${created.id}`)
+            .send({ revision: 2, privacy: 'only_me' })
+            .expect(200);
+          return bytes;
+        });
+      await guest.get(url).expect(404);
+      await guest.get(url).expect(404);
+      await guest.get(`/public/posts/${created.id}`).expect(404);
+    });
     it('serves original image bytes over authenticated HTTP without success/JSON wrapping or public URL', async () => {
       const id = await upload();
       const created = await post([id]);

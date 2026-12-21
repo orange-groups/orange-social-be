@@ -2,6 +2,13 @@
 
 [Mục lục module](README.md)
 
+## Đọc media bài công khai — GET /media/public/assets/:id/content
+
+Không yêu cầu đăng nhập. Chỉ phục vụ ảnh/video đã gắn vào bài cá nhân
+`public` còn hoạt động của đúng chủ sở hữu chưa xóa. Kiểm tra trước và sau
+khi đọc từ nhà cung cấp, trả `404` nếu không còn quyền đọc. Phản hồi dạng
+binary, `Cache-Control: private, no-store`. Story và upload vẫn cần Bearer.
+
 ## API hiện có — POST /media/avatar
 
 UI gửi ảnh cho backend; backend dùng SDK upload ảnh lên Cloudinary. Không

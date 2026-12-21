@@ -2,6 +2,17 @@
 
 Worker 1 implementation contract, 2026-11-29. Existing success/error envelopes and Bearer JWT remain. UUID IDs, UTC timestamps. All list routes use `limit` (1–50, default 10), `cursor`; return `{items,nextCursor,hasMore}`. New contracts below are being implemented incrementally; progress/commits in `/tmp/orange-full-worker-1-progress.txt` distinguish available code. No remote migration/provider writes authorized.
 
+## Public reading
+
+These read-only routes always use guest visibility, even if a session exists. Member APIs keep their existing authentication requirements.
+
+- `GET /public/posts` accepts optional `authorId`, `limit` and `cursor`. Returns a newest-first page of public, non-group posts from active authors. Post IDs are UUID cursors; use the returned `nextCursor` with the same filter.
+- `GET /public/posts/:postId` returns a public post or 404. Members use `GET /posts/:postId` for their own permissions, reactions and restricted content.
+- `GET /public/profile/:userId` returns a public profile with `friendCount` and a neutral relationship. No email or date of birth is returned.
+- `GET /media/public/assets/:id/content` streams an attached managed asset of a public post. The service checks the attachment and parent visibility before and after storage I/O. No story or restricted post is served through this route.
+
+See `test/full-posts.e2e-spec.ts` and `test/full-media.e2e-spec.ts` for authorization, paging and visibility changes.
+
 ## G2 Posts
 - POST /posts multipart existing `content`, `files`, add `privacy` (public default; public/friends/only_me). PATCH /posts/:postId JSON `{revision:number,content?:string,privacy?:...}`. Full post response adds `revision:number`; permissions reflect actor ownership. Revision required for PATCH; conflict 409, deleted/missing/nonowner 404.
 - DELETE /posts/:postId idempotent owner soft delete -> `{id,deleted:true}`. New private use of legacy public media fails 409 until reuploaded through protected media flow.

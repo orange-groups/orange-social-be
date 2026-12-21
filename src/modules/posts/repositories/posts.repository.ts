@@ -81,20 +81,26 @@ export class PostsRepository {
     );
   }
 
-  buildVisibilityPredicate(viewerId: string) {
+  buildVisibilityPredicate(viewerId: string | null) {
     return and(
       isNull(posts.groupId),
       isNull(posts.deletedAt),
       isNull(users.deletedAt),
-      or(
-        eq(posts.authorId, viewerId),
-        eq(posts.privacy, 'public'),
-        and(eq(posts.privacy, 'friends'), this.friendshipPredicate(viewerId)),
-      ),
+      viewerId === null
+        ? eq(posts.privacy, 'public')
+        : or(
+            eq(posts.authorId, viewerId),
+            eq(posts.privacy, 'public'),
+            and(
+              eq(posts.privacy, 'friends'),
+              this.friendshipPredicate(viewerId),
+            ),
+          ),
     );
   }
 
-  private viewerReaction(viewerId: string) {
+  private viewerReaction(viewerId: string | null) {
+    if (viewerId === null) return sql`false`;
     return and(
       eq(postReactions.postId, posts.id),
       eq(postReactions.userId, viewerId),
@@ -266,7 +272,7 @@ export class PostsRepository {
     userId: string,
     query: CursorPaginationDto,
   ): Promise<Page<PostRecord>> {
-    return this.listAuthorPosts(userId, query, 'own', userId);
+    return this.listLatestPosts(userId, query, userId);
   }
 
   async listPublicByAuthor(
@@ -281,22 +287,27 @@ export class PostsRepository {
       .limit(1);
     if (!author) throw new NotFoundException('Không tìm thấy tác giả.');
 
-    return this.listAuthorPosts(authorId, query, 'public', viewerId);
+    return this.listLatestPosts(viewerId, query, authorId);
   }
 
-  private async listAuthorPosts(
-    authorId: string,
+  listPublicPosts(query: CursorPaginationDto, authorId?: string) {
+    return this.listLatestPosts(null, query, authorId);
+  }
+
+  private async listLatestPosts(
+    viewerId: string | null,
     { limit, cursor }: CursorPaginationDto,
-    scope: 'own' | 'public',
-    viewerId: string,
+    authorId?: string,
   ): Promise<Page<PostRecord>> {
     const anchor = alias(posts, 'anchor');
     const anchorFilter = cursor
       ? and(
           eq(anchor.id, cursor),
-          eq(anchor.authorId, authorId),
+          authorId ? eq(anchor.authorId, authorId) : undefined,
           isNull(anchor.groupId),
-          undefined,
+          viewerId === null
+            ? and(eq(anchor.privacy, 'public'), isNull(anchor.deletedAt))
+            : undefined,
         )
       : undefined;
     const rows = await this.drizzle.db
@@ -310,10 +321,7 @@ export class PostsRepository {
       .leftJoin(postReactions, this.viewerReaction(viewerId))
       .where(
         and(
-          eq(posts.authorId, authorId),
-          isNull(posts.groupId),
-          isNull(posts.deletedAt),
-          isNull(users.deletedAt),
+          authorId ? eq(posts.authorId, authorId) : undefined,
           this.buildVisibilityPredicate(viewerId),
           anchorFilter
             ? sql`(${posts.createdAt}, ${posts.id}) < (
@@ -363,7 +371,7 @@ export class PostsRepository {
   }
 
   async findVisiblePost(
-    viewerId: string,
+    viewerId: string | null,
     postId: string,
   ): Promise<PostRecord | undefined> {
     const rows = await this.drizzle.db

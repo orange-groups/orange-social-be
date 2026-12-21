@@ -1,4 +1,4 @@
-import { IsUUID } from 'class-validator';
+import { IsOptional, IsUUID } from 'class-validator';
 import { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 
 export class ListOwnPostsDto extends CursorPaginationDto {
@@ -9,4 +9,10 @@ export class ListOwnPostsDto extends CursorPaginationDto {
 export class ListPostsDto extends ListOwnPostsDto {
   @IsUUID()
   authorId!: string;
+}
+
+export class ListPublicPostsDto extends ListOwnPostsDto {
+  @IsOptional()
+  @IsUUID()
+  authorId?: string;
 }
