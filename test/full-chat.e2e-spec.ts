@@ -112,6 +112,23 @@ type Message = {
           ),
       );
     }
+    it('deduplicates HTTP retries after a real socket send', async () => {
+      const sender = await connect(tokens[A]);
+      const peer = await connect(tokens[B]);
+      const changed = event<void>(peer, 'chat:changed');
+      const requestId = randomUUID();
+      const content = 'socket retry';
+      const message = await ack<Message>(sender, 'chat:send', {
+        receiverId: B,
+        content,
+        requestId,
+      });
+      await changed;
+      expect(message).toMatchObject({ id: requestId, senderId: A, content });
+      const retry = await send(A, B, requestId, content);
+      expect(retry).toEqual(message);
+      expect(await db.client`SELECT id FROM chat_messages`).toHaveLength(1);
+    });
     it('opening never creates empty conversations; validates membership/identity and blocks nonfriends/self', async () => {
       expect(
         (await call('get', `/chat/with/${B}`).expect(200)).body,
