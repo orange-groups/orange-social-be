@@ -29,6 +29,9 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
   let notifications: CreateNotificationInput[];
   let events: string[];
   let sequence: number;
+  const publishRelationshipChange = jest.fn((_id: string) => {
+    expect(events.at(-1)).toBe('commit');
+  });
   const tx = {};
   const edge = (a: string, b: string) => `${a}:${b}`;
   const pairRequests = (a: string, b: string) =>
@@ -160,6 +163,7 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
           notifications.push(input);
           return Promise.resolve({ id: input.deduplicationKey, created: true });
         },
+        publishRelationshipChange,
         publishCreated: () => {
           expect(events.at(-1)).toBe('commit');
         },
