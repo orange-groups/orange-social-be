@@ -81,6 +81,7 @@ export class PostsController {
     return this.posts.listVisibleByIds(
       user.sub,
       dto.ids.map((id) => id.toLowerCase()),
+      dto.friendsOnly === true,
     );
   }
 
