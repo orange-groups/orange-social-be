@@ -131,10 +131,32 @@ export class RecommendedFeedService {
       items,
       nextCursor: more ? `${session.id}:${position}` : null,
       hasMore: more,
+      sessionId: session.id,
       mode: session.mode,
       expiresAt: new Date(session.expiresAt).toISOString(),
     };
   }
+  async updates(viewer: string, sessionId: string) {
+    // A background probe must not create another ranked session.
+    const [session] = await this.drizzle.db.execute<{
+      expired: boolean;
+      hasNewPosts: boolean;
+    }>(sql`
+      select s.expires_at <= clock_timestamp() as expired, exists (
+        select 1 from posts p join users u on u.id=p.author_id
+        where p.created_at > s.created_at and p.author_id <> s.user_id
+          and ${this.visible(viewer)}
+      ) as "hasNewPosts"
+      from feed_rank_sessions s
+      where s.id=${sessionId}::uuid and s.user_id=${viewer}::uuid
+    `);
+    if (!session || session.expired)
+      throw new ConflictException(
+        'Phiên đề xuất đã hết hạn. Vui lòng tải lại.',
+      );
+    return { hasNewPosts: session.hasNewPosts };
+  }
+
   async hide(viewer: string, id: string) {
     return this.drizzle.db.transaction(async (tx) => {
       await this.posts.lockVisiblePost(tx, viewer, id);
