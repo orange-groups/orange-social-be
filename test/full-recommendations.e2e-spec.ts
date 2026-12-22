@@ -66,6 +66,20 @@ type Page = {
       ).expect(200);
       return (r.body as { data: Page }).data;
     }
+    it('removes ex-friends from the friends tab even for public posts', async () => {
+      const id = await post(B);
+      await db.client`INSERT INTO friendships(user_id,friend_id) VALUES (${A},${B}),(${B},${A})`;
+      const lookup = async (friendsOnly?: boolean) => {
+        const response = await call('post', '/posts/lookup')
+          .send({ ids: [id], friendsOnly })
+          .expect(200);
+        return (response.body as { data: unknown[] }).data;
+      };
+      expect(await lookup(true)).toHaveLength(1);
+      await call('delete', `/friends/${B}`).expect(200);
+      expect(await lookup(true)).toHaveLength(0);
+      expect(await lookup()).toHaveLength(1);
+    });
     it('cold start uses public content, stable persisted session pages survive scores/new posts and refresh makes new session', async () => {
       const ids = [await post(B), await post(C), await post(B)];
       await post(C, 'only_me');
