@@ -8,7 +8,10 @@ import {
 import type { Server, Socket } from 'socket.io';
 import { AuthSessionService } from '../auth/auth-session.service';
 
-type ServerEvents = { 'notifications:changed': () => void };
+type ServerEvents = {
+  'notifications:changed': () => void;
+  'friends:changed': () => void;
+};
 type SessionData = { userId: string; expiresAt?: number };
 type NotificationSocket = Socket<never, ServerEvents, never, SessionData>;
 type NotificationServer = Server<never, ServerEvents, never, SessionData>;
@@ -57,6 +60,10 @@ export class NotificationsGateway
 
   notifyChanged(userId: string) {
     this.server?.to(this.room(userId)).emit('notifications:changed');
+  }
+
+  notifyRelationshipChanged(userId: string) {
+    this.server?.to(this.room(userId)).emit('friends:changed');
   }
 
   private async authenticate(socket: NotificationSocket) {
