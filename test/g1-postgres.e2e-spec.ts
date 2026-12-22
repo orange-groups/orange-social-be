@@ -57,6 +57,7 @@ suite('G1 production repository/service on isolated PostgreSQL', () => {
     service = new FriendsService(new FriendsRepository(provider), provider, {
       createInTransaction,
       publishCreated,
+      publishRelationshipChange: jest.fn(),
     } as unknown as NotificationsService);
   });
   beforeEach(async () => {

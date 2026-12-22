@@ -214,7 +214,7 @@ export class FriendsService {
     requestId: string,
     next: 'rejected' | 'cancelled',
   ): Promise<void> {
-    await this.drizzle.db.transaction(async (tx) => {
+    const peer = await this.drizzle.db.transaction(async (tx) => {
       const actor = userId.toLowerCase();
       // Discover the pair without locking the request first. All mutations
       // acquire user locks before request locks, preventing lock-order cycles.
@@ -254,7 +254,9 @@ export class FriendsService {
       ) {
         throw new ConflictException('Lời mời không còn ở trạng thái đang chờ.');
       }
+      return next === 'rejected' ? request.senderId : request.receiverId;
     });
+    if (peer) this.notifications.publishRelationshipChange(peer);
   }
 
   async listFriends(
