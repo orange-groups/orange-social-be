@@ -29,7 +29,8 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
   let notifications: CreateNotificationInput[];
   let events: string[];
   let sequence: number;
-  const publishRelationshipChange = jest.fn((_id: string) => {
+  const publishRelationshipChange = jest.fn((id: string) => {
+    expect([A, B]).toContain(id);
     expect(events.at(-1)).toBe('commit');
   });
   const tx = {};
