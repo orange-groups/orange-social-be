@@ -280,7 +280,7 @@ export class FriendsService {
     if (userId.toLowerCase() === targetId.toLowerCase()) {
       throw new BadRequestException('Không thể hủy kết bạn với chính mình.');
     }
-    await this.drizzle.db.transaction(async (tx) => {
+    const removed = await this.drizzle.db.transaction(async (tx) => {
       if (!(await this.repository.lockPair(tx, userId, targetId))) {
         throw new NotFoundException('Không tìm thấy người dùng.');
       }
@@ -297,7 +297,9 @@ export class FriendsService {
       }
       // Delete both directions even when only one legacy row remains.
       await this.repository.deleteFriendshipPair(tx, userId, targetId);
+      return relationship.status === 'friends';
     });
+    if (removed) this.notifications.publishRelationshipChange(targetId);
     return { userId: targetId, relationship: 'none' };
   }
 
