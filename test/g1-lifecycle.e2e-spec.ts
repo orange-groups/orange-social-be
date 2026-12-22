@@ -213,10 +213,17 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
     'rejects a non-recipient %s without a state change',
     async (actor) => {
       await reject(actor).expect(404);
+      expect(publishRelationshipChange).not.toHaveBeenCalled();
       expect(records.get(ID)?.status).toBe('pending');
       expect(notifications).toHaveLength(0);
     },
   );
+  it('refreshes the recipient once when the sender cancels', async () => {
+    await action('delete', `/friends/requests/${ID}`, A).expect(200);
+    await action('delete', `/friends/requests/${ID}`, A).expect(200);
+    expect(publishRelationshipChange).toHaveBeenCalledTimes(1);
+    expect(publishRelationshipChange).toHaveBeenCalledWith(B);
+  });
   it('rejects once, retries successfully, and never notifies or creates friendship', async () => {
     const result = await reject().expect(200);
     expect(result.body).toEqual({
@@ -224,6 +231,8 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
       data: { requestId: ID, status: 'rejected' },
     });
     await reject().expect(200);
+    expect(publishRelationshipChange).toHaveBeenCalledTimes(1);
+    expect(publishRelationshipChange).toHaveBeenCalledWith(A);
     expect(repository.transitionRequest).toHaveBeenCalledTimes(1);
     expect(edges.size).toBe(0);
     expect(notifications).toHaveLength(0);
@@ -256,6 +265,8 @@ describe('G1 friend lifecycle regression (isolated repository double)', () => {
       data: { userId: B, relationship: 'none' },
     });
     await unfriend(B, A).expect(200);
+    expect(publishRelationshipChange).toHaveBeenCalledTimes(1);
+    expect(publishRelationshipChange).toHaveBeenCalledWith(B);
     expect(edges.size).toBe(0);
     expect(notifications).toHaveLength(0);
     expect(events.indexOf('pair-lock')).toBeLessThan(
