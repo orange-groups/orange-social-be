@@ -143,10 +143,14 @@ export class PostsService {
   async listVisibleByIds(
     viewerId: string,
     ids: string[],
+    friendsOnly = false,
   ): Promise<PostResponseDto[]> {
-    return (await this.repository.listVisibleByIds(viewerId, ids)).map((post) =>
-      this.toPostResponse(post, viewerId),
+    const posts = await this.repository.listVisibleByIds(
+      viewerId,
+      ids,
+      friendsOnly,
     );
+    return posts.map((post) => this.toPostResponse(post, viewerId));
   }
 
   async listFriendsFeed(
