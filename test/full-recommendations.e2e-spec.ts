@@ -97,7 +97,9 @@ type Page = {
       expect(await probe()).toEqual({ hasNewPosts: false });
       await post(B);
       expect(await probe()).toEqual({ hasNewPosts: true });
-      expect(await db.client`SELECT id FROM feed_rank_sessions`).toHaveLength(1);
+      expect(await db.client`SELECT id FROM feed_rank_sessions`).toHaveLength(
+        1,
+      );
     });
     it('cold start uses public content, stable persisted session pages survive scores/new posts and refresh makes new session', async () => {
       const ids = [await post(B), await post(C), await post(B)];

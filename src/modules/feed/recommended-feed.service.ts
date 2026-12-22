@@ -151,7 +151,9 @@ export class RecommendedFeedService {
       where s.id=${sessionId}::uuid and s.user_id=${viewer}::uuid
     `);
     if (!session || session.expired)
-      throw new ConflictException('Phiên đề xuất đã hết hạn. Vui lòng tải lại.');
+      throw new ConflictException(
+        'Phiên đề xuất đã hết hạn. Vui lòng tải lại.',
+      );
     return { hasNewPosts: session.hasNewPosts };
   }
 
