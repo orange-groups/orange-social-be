@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { and, asc, gt, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Page } from '../../common/types/page';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { users } from '../../database/schema';
 import { FriendsService } from '../friends/friends.service';
 import type { SearchUsersDto } from './dto/search-users.dto';
@@ -45,6 +46,7 @@ export class UsersService {
             sql`strpos(lower(${users.fullName}), lower(${q})) > 0`,
             sql`strpos(lower(${users.username}), lower(${q})) > 0`,
           ),
+          notBlocked(viewerId, users.id),
         ),
       )
       .orderBy(asc(users.id))

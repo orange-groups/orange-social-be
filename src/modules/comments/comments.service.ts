@@ -7,6 +7,7 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { checkWriteRate } from '../../common/utils/write-rate';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { comments, posts, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -59,7 +60,13 @@ export class CommentsService {
     const authors = await tx
       .select(AUTHOR)
       .from(users)
-      .where(and(inArray(users.id, authorIds), isNull(users.deletedAt)));
+      .where(
+        and(
+          inArray(users.id, authorIds),
+          isNull(users.deletedAt),
+          notBlocked(viewer, users.id),
+        ),
+      );
     const authorMap = new Map(authors.map((author) => [author.id, author]));
     const targetMap = new Map(
       targets.map((target) => [
@@ -77,6 +84,7 @@ export class CommentsService {
             rows.map((row) => row.id),
           ),
           isNull(comments.deletedAt),
+          notBlocked(viewer, comments.authorId),
         ),
       )
       .groupBy(comments.parentId);
@@ -135,6 +143,7 @@ export class CommentsService {
               eq(comments.id, rootId),
               eq(comments.postId, postId),
               isNull(comments.parentId),
+              notBlocked(userId, comments.authorId),
             ),
           );
         if (!root) throw new NotFoundException('Không tìm thấy thread.');
@@ -161,12 +170,13 @@ export class CommentsService {
         .where(
           and(
             eq(comments.postId, postId),
+            notBlocked(userId, comments.authorId),
             rootId ? eq(comments.parentId, rootId) : isNull(comments.parentId),
             rootId
               ? isNull(comments.deletedAt)
               : or(
                   isNull(comments.deletedAt),
-                  sql`exists (select 1 from comments child where child.parent_id = ${comments.id} and child.deleted_at is null)`,
+                  sql`exists (select 1 from comments child where child.parent_id = ${comments.id} and child.deleted_at is null and ${notBlocked(userId, sql`child.author_id`)})`,
                 ),
             query.cursor
               ? sql`(${comments.createdAt},${comments.id}) ${rootId ? sql`>` : sql`<`} (select ${anchor.createdAt},${anchor.id} from ${comments} as ${sql.identifier('anchor')} where ${anchor.id}=${query.cursor})`
@@ -221,6 +231,7 @@ export class CommentsService {
               eq(comments.id, dto.replyToId),
               eq(comments.postId, postId),
               isNull(comments.deletedAt),
+              notBlocked(userId, comments.authorId),
             ),
           );
         if (!target)
@@ -234,6 +245,7 @@ export class CommentsService {
                 eq(comments.id, target.parentId),
                 eq(comments.postId, postId),
                 isNull(comments.deletedAt),
+                notBlocked(userId, comments.authorId),
               ),
             );
         else root = target;

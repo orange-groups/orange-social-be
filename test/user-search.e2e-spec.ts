@@ -68,7 +68,8 @@ describe('GET /users', () => {
     expect(filter.sql).toContain('"users"."deleted_at" is null');
     expect(filter.sql).toContain('strpos(lower("users"."full_name"),');
     expect(filter.sql).toContain('strpos(lower("users"."username"),');
-    expect(filter.params).toEqual([VIEWER, 'An_%', 'An_%']);
+    expect(filter.sql).toContain('FROM user_blocks');
+    expect(filter.params).toEqual([VIEWER, 'An_%', 'An_%', VIEWER, VIEWER]);
     expect(limit).toHaveBeenCalledWith(2);
     expect(getRelationships).toHaveBeenCalledTimes(1);
     expect(getRelationships).toHaveBeenCalledWith(VIEWER, [FIRST]);
@@ -88,7 +89,14 @@ describe('GET /users', () => {
     const response = await search({ q: 'Nguyễn', cursor }).expect(200);
     const filter = new PgDialect().sqlToQuery(where.mock.calls[0][0]);
     expect(filter.sql).toContain('"users"."id" > $2');
-    expect(filter.params).toEqual([VIEWER, FIRST, 'Nguyễn', 'Nguyễn']);
+    expect(filter.params).toEqual([
+      VIEWER,
+      FIRST,
+      'Nguyễn',
+      'Nguyễn',
+      VIEWER,
+      VIEWER,
+    ]);
     expect(response.body).toEqual({
       success: true,
       data: { items: [], nextCursor: null, hasMore: false },

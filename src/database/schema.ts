@@ -162,8 +162,29 @@ export const friendships = pgTable(
 );
 
 // =====================
-// 4. FOLLOWS
+// 4. FOLLOWS AND BLOCKS
 // =====================
+
+export const userBlocks = pgTable(
+  'user_blocks',
+  {
+    blockerId: uuid('blocker_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    blockedId: uuid('blocked_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.blockerId, t.blockedId] }),
+    check('user_blocks_not_self', sql`${t.blockerId} <> ${t.blockedId}`),
+    index('user_blocks_reverse_idx').on(t.blockedId, t.blockerId),
+    index('user_blocks_list_idx').on(t.blockerId, t.createdAt, t.blockedId),
+  ],
+);
 
 export const follows = pgTable(
   'follows',

@@ -15,6 +15,7 @@ import type { Page } from '../../../common/types/page';
 import type { UserSummary } from '../../../common/types/user-summary';
 import { checkWriteRate } from '../../../common/utils/write-rate';
 import { DrizzleService } from '../../../database/drizzle.service';
+import { notBlocked } from '../../../database/not-blocked';
 import { friendRequests, friendships, users } from '../../../database/schema';
 import type { DatabaseTransaction } from '../../../database/types/transaction';
 import type { ListFriendRequestsDto } from '../dto/list-friend-requests.dto';
@@ -37,6 +38,17 @@ export class FriendsRepository {
   constructor(private readonly drizzle: DrizzleService) {}
 
   async lockPair(
+    tx: DatabaseTransaction,
+    a: string,
+    b: string,
+  ): Promise<boolean> {
+    if (!(await this.lockActivePair(tx, a, b))) return false;
+    // Read a fresh snapshot after any wait for a concurrent block to commit.
+    const rows = await tx.execute(sql`select 1 where ${notBlocked(a, b)}`);
+    return rows.length > 0;
+  }
+
+  async lockActivePair(
     tx: DatabaseTransaction,
     a: string,
     b: string,
@@ -104,6 +116,15 @@ export class FriendsRepository {
       and(eq(friendRequests.senderId, a), eq(friendRequests.receiverId, b)),
       and(eq(friendRequests.senderId, b), eq(friendRequests.receiverId, a)),
     );
+  }
+
+  async cancelPairRequests(tx: DatabaseTransaction, a: string, b: string) {
+    await tx
+      .update(friendRequests)
+      .set({ status: 'cancelled', updatedAt: new Date() })
+      .where(
+        and(eq(friendRequests.status, 'pending'), this.pairPredicate(a, b)),
+      );
   }
 
   async findIncomingRequestSender(

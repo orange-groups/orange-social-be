@@ -51,7 +51,7 @@ type Message = {
       }
     });
     beforeEach(async () => {
-      await db.client`TRUNCATE chat_conversations,friendships CASCADE`;
+      await db.client`TRUNCATE chat_conversations,friendships,user_blocks CASCADE`;
       await db.client`UPDATE users SET deleted_at=null,token_version=0`;
       await db.client`INSERT INTO friendships(user_id,friend_id) VALUES (${A},${B}),(${B},${A})`;
     });
@@ -320,6 +320,26 @@ type Message = {
       expect(outsiderEvents).toBe(0);
       await assertRejects(connect('forged'));
       await assertRejects(connect(tokens[A], 'https://wrong.example'));
+    });
+    it('revokes presence, typing and delivery on sockets that predate a block', async () => {
+      const socket = await connect(tokens[B]);
+      await request(instance.app.getHttpServer())
+        .put(`/blocks/${B}`)
+        .set('Authorization', `Bearer ${tokens[A]}`)
+        .expect(200);
+      for (const [name, payload] of [
+        ['chat:presence', { userId: A }],
+        ['chat:typing', { receiverId: A, isTyping: true }],
+        [
+          'chat:send',
+          { receiverId: A, requestId: randomUUID(), content: 'test' },
+        ],
+      ] as const) {
+        const rejected = event(socket, 'exception');
+        socket.emit(name, payload);
+        expect(await rejected).toMatchObject({ message: 'FORBIDDEN' });
+      }
+      expect(await db.client`SELECT id FROM chat_messages`).toHaveLength(0);
     });
     it('shares repeat limits between HTTP and socket sends, preserving legitimate retries', async () => {
       const socket = await connect(tokens[A]);

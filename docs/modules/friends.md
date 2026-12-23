@@ -180,6 +180,36 @@ Query qua URL, bỏ cursor trang đầu; limit mặc định 10, tối đa 50.
   đọc bài friends dùng predicate friendship hiện có nên mất sau commit.
   FE tải lại danh sách/profile sau thành công.
 
+### Chặn tài khoản — `/blocks`
+
+Áp dụng [0007_user_blocks.sql](../../migrations/0007_user_blocks.sql) sau 0006,
+trước khi chạy backend mới. Các truy vấn hồ sơ, bài viết và chat cần bảng
+`user_blocks` ngay cả khi chưa có lượt chặn nào. Xem [OpenAPI](../blocks.openapi.yaml).
+
+- `PUT /blocks/:userId` và `DELETE /blocks/:userId` dùng JWT, không cần body.
+  Trả `200` với `data: { userId, blocked }` cho chiều từ người gọi đến đích.
+  Gọi lại an toàn; `PUT` giới hạn 20 lần/phút trên mỗi tài khoản trong một
+  tiến trình. Tự chặn hoặc ID sai trả `400`, tài khoản không khả dụng trả `404`.
+- `GET /blocks?limit=10&cursor=…` chỉ liệt kê người do tài khoản hiện tại chặn,
+  mới nhất trước, tối đa 50 người/trang. Mỗi dòng gồm `id`, `username`,
+  `fullName`, `avatarUrl` để nhận diện người cần bỏ chặn.
+- Chặn khóa cặp người dùng theo UUID, tạo lượt chặn, xóa tình bạn và theo dõi
+  hai chiều, chuyển lời mời `pending` sang `cancelled` trong cùng transaction.
+  Bỏ chặn chỉ xóa lượt chặn của người gọi. Các quan hệ cũ không tự khôi phục.
+- Khi còn ít nhất một lượt chặn, hai bên không tìm thấy hồ sơ, bài viết và
+  bình luận của nhau qua API thành viên. Cả hai không thể gửi lời mời, theo
+  dõi, tương tác với bài của nhau, nhắn tin, gửi trạng thái đang gõ hay xem
+  trạng thái trực tuyến của nhau. Truy cập trực tiếp bằng ID cũ cũng bị kiểm tra.
+- Lịch sử chat, thông báo, bình luận và cảm xúc cũ được lưu. Chat và thông báo
+  từ người kia bị ẩn; bài đã lưu có thể hiện là không khả dụng. Tổng bình luận
+  và cảm xúc của bài vẫn tính toàn bộ tương tác. Sau khi cả hai bỏ chặn, có
+  thể đọc lại lịch sử chat; cần kết bạn lại để gửi tin.
+- Sau commit có thay đổi, Socket.IO tại `/notifications/socket.io` gửi
+  `relationships:changed` không kèm dữ liệu tới hai tài khoản để tải lại quyền.
+  Thao tác chặn không tạo thông báo cho người kia.
+- Các API khách `/public/*` và `/media/public/*` vẫn phục vụ nội dung công khai.
+  Để giới hạn người xem bài, sử dụng quyền riêng tư bạn bè hoặc chỉ mình tôi.
+
 ## 3. Hàm nội bộ và nghiệm thu
 
 - Đã implement `getRelationship`/`getRelationships`/`areFriends`/`countFriends` cho Profile/Users; batch để tránh N+1. `areFriends` nhận transaction tùy chọn, đọc quan hệ hiện tại ở cả hai chiều; self trả false.

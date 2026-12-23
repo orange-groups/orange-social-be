@@ -42,7 +42,7 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
     beforeEach(async () => {
       jest.restoreAllMocks();
       delete LOCAL_CONFIG.MEDIA_UPLOADS_PER_MINUTE;
-      await db.client`TRUNCATE posts,friendships,notifications,media_assets CASCADE`;
+      await db.client`TRUNCATE posts,friendships,notifications,media_assets,user_blocks CASCADE`;
       cloud.objects.clear();
       cloud.calls.length = 0;
       await db.client`UPDATE users SET deleted_at=null,token_version=0`;
@@ -113,6 +113,25 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
       await guest.get(url).expect(404);
       await guest.get(url).expect(404);
       await guest.get(`/public/posts/${created.id}`).expect(404);
+    });
+    it('revokes authenticated media access when the owner blocks during delivery', async () => {
+      const id = await upload();
+      await post([id], 'public');
+      const path = `/media/assets/${id}/content`;
+      const original = cloud.provider.readManaged;
+      jest
+        .spyOn(cloud.provider, 'readManaged')
+        .mockImplementationOnce(async (...args) => {
+          const bytes = await original(...args);
+          await request(instance.app.getHttpServer())
+            .put(`/blocks/${B}`)
+            .set('Authorization', `Bearer ${tokens[A]}`)
+            .expect(200);
+          return bytes;
+        });
+      await call('get', path, B).expect(404);
+      await call('get', path, B).expect(404);
+      await call('get', path, C).expect(200);
     });
     it('serves original image bytes over authenticated HTTP without success/JSON wrapping or public URL', async () => {
       const id = await upload();
