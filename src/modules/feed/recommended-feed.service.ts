@@ -6,6 +6,7 @@ import {
 import { isUUID } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import type { PostResponseDto } from '../posts/dto/post-response.dto';
 import { PostsService } from '../posts/posts.service';
 import type { FeedQueryDto } from './dto/feed-query.dto';
@@ -22,7 +23,9 @@ export class RecommendedFeedService {
     private readonly ranker: RecommendationRanker,
   ) {}
   private visible(viewer: string) {
-    return sql`p.group_id is null and p.deleted_at is null and u.deleted_at is null and (p.author_id=${viewer}::uuid or p.privacy='public' or (p.privacy='friends' and exists(select 1 from friendships f where f.user_id=${viewer}::uuid and f.friend_id=p.author_id))) and not exists(select 1 from feed_hidden_posts h where h.user_id=${viewer}::uuid and h.post_id=p.id)`;
+    return sql`p.group_id is null and p.deleted_at is null and u.deleted_at is null
+      and ${notBlocked(viewer, sql`p.author_id`)}
+      and (p.author_id=${viewer}::uuid or p.privacy='public' or (p.privacy='friends' and exists(select 1 from friendships f where f.user_id=${viewer}::uuid and f.friend_id=p.author_id))) and not exists(select 1 from feed_hidden_posts h where h.user_id=${viewer}::uuid and h.post_id=p.id)`;
   }
   private async candidates(viewer: string): Promise<RankedCandidate[]> {
     const rows = await this.drizzle.db.execute<

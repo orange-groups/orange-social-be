@@ -1,0 +1,84 @@
+openapi: 3.0.3
+info:
+  title: Orange Social — Account blocking
+  version: 1.0.0
+security:
+  - bearerAuth: []
+paths:
+  /blocks/{userId}:
+    parameters:
+      - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      summary: Block an account and remove friendships, pending invitations and follows in both directions
+      responses:
+        '200': {$ref: '#/components/responses/State'}
+        '400': {description: Invalid UUID or self}
+        '401': {description: Login required}
+        '404': {description: Account unavailable}
+        '429':
+          description: Too many attempts
+          headers:
+            Retry-After: {schema: {type: integer, minimum: 1}, description: Seconds to wait}
+    delete:
+      summary: Remove only the caller's block, without restoring relationships
+      responses:
+        '200': {$ref: '#/components/responses/State'}
+        '400': {description: Invalid UUID or self}
+        '401': {description: Login required}
+        '404': {description: Account unavailable}
+  /blocks:
+    get:
+      summary: List active accounts blocked by the caller, newest first
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 10}}
+        - name: cursor
+          in: query
+          description: nextCursor from this account's block list
+          schema: {type: string, maxLength: 4096}
+      responses:
+        '200':
+          description: Page of blocked accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data:
+                    type: object
+                    required: [items, hasMore, nextCursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, username, fullName, avatarUrl]
+                          properties:
+                            id: {type: string, format: uuid}
+                            username: {type: string}
+                            fullName: {type: string}
+                            avatarUrl: {type: string, nullable: true}
+                      hasMore: {type: boolean}
+                      nextCursor: {type: string, nullable: true}
+        '400': {description: Invalid pagination}
+        '401': {description: Login required}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  responses:
+    State:
+      description: The caller's outgoing block state. A reverse block can still restrict access.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, data]
+            properties:
+              success: {type: boolean, enum: [true]}
+              data:
+                type: object
+                required: [userId, blocked]
+                properties:
+                  userId: {type: string, format: uuid}
+                  blocked: {type: boolean}
