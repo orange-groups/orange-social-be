@@ -30,10 +30,10 @@ The browser sends application credentials only to the backend, never Cloudinary.
 
 ## Verify after deployment
 
-1. Log in and upload a small PNG/JPEG story. Network should show a successful
+1. Log in and attach a small PNG/JPEG to a friends-only post. Network should show a successful
    `/media/assets/prepare`, an HTTPS `api.cloudinary.com` upload, then
-   `/media/assets/<id>/complete`, followed by story creation.
-2. Verify a second authorized account can view the story and an unauthorized
+   `/media/assets/<id>/complete`, followed by post creation.
+2. Verify a friend can view the post and an unrelated
    account cannot fetch its protected content through the backend.
 3. Retry a failed upload and test avatar/cover replacement and removal.
 4. A remaining `POST /media/assets` multipart request indicates an older client

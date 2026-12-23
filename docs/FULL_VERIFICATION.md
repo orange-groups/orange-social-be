@@ -1,5 +1,7 @@
 # Full approved requirements verification
 
+> Historical test results. G7 (Stories) has since been retired. For the current API and media compatibility rules, see [Full feature contracts](FULL_FEATURE_CONTRACTS.md#retired-endpoints-g7).
+
 Worker 3 QA — G2–G9, all P0/P1 and CROSS-01…12. Explicit products excluded by requirements and P2 direct upload remain excluded. This is an evidence ledger, not a completion claim.
 
 ## Acceptance matrix

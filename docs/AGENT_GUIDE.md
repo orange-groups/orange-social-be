@@ -1,4 +1,11 @@
-# Agent guide — Orange Social backend handoff
+# Checklist thực hiện task — Orange Social backend handoff
+
+## Cách dùng
+
+Các mục `[ ]` là bước cần thực hiện cho từng task, không phải báo cáo trạng thái
+tính năng. Chỉ đánh dấu sau khi có bằng chứng. Giữ các phần contract/ràng buộc
+bên dưới làm tham chiếu; checklist không tự cấp quyền triển khai module, đổi
+provider, migration remote, commit hoặc push.
 
 ## 1. Read first
 
@@ -6,10 +13,10 @@ This backend is a coursework social-network project. Prefer small, complete feat
 
 Read in order:
 
-1. Root `AGENTS.md` for mandatory contribution rules.
-2. This guide for current project decisions and scope.
-3. `docs/API_SKELETON.md` for the API inventory and placeholder behavior.
-4. Relevant module files, `src/database/schema.ts`, existing tests and auth contracts.
+- [ ] Read root `AGENTS.md` for mandatory contribution rules.
+- [ ] Read this guide for current project decisions and scope.
+- [ ] Read `docs/API_SKELETON.md` for the API inventory and placeholder behavior.
+- [ ] Read relevant module files, `src/database/schema.ts`, existing tests and auth contracts.
 
 Per-module implementation handoff: see [docs/modules/README.md](modules/README.md) for current status, dependencies, implementation steps and acceptance checks. Unspecified comments/reactions/chat contracts are explicitly proposals, not existing APIs.
 
@@ -23,9 +30,8 @@ The workspace may also contain `PLAN.md` and `IMPLEMENTATION_PLAN.md` one direct
 - PostgreSQL with **Drizzle**, using `DrizzleService`; `PrismaService` is an old placeholder, not the persistence implementation.
 - Existing auth supports registration, login, refresh, logout, current user and password recovery.
 - Access tokens are Bearer JWTs. Refresh tokens use an HttpOnly cookie; preserve current cookie, rotation and tokenVersion behavior.
-- Password recovery still sends SMTP email using Nodemailer inside `src/modules/auth/password-recovery.service.ts`.
-- The new `MailService` is **not connected to auth**. Do not switch auth to its placeholder: that would break recovery.
-- No Cloudinary/Resend SDK was installed for the skeleton. No new business schema or migration was created.
+- Password recovery sends email via Resend through `MailService`. Auth continues to own Redis tokens and session revocation.
+- Cloudinary SDK has since been installed, but runtime configuration and integrations are still placeholders. Resend SDK is not installed. No new business schema or migration was created.
 - The new `database/types/transaction.ts` is only an internal type alias, not database functionality.
 
 Inspect `package.json` and installed versions again before each task; do not assume this snapshot remains current.
@@ -88,7 +94,7 @@ Do not remove a 501 by returning empty objects, fabricated records or unconditio
 - Date of birth is private in the proposal: return it only in the owner's profile, formatted YYYY-MM-DD; handle the current timestamp column consistently.
 - Do not allow email, username, password, avatarUrl or coverUrl changes through generic profile PATCH.
 - Avatar completion takes an uploadId, not an arbitrary URL from the client.
-- Cover images and post editing are optional and not scaffolded as HTTP APIs in this iteration.
+- Cover updates use `POST /profile/me/cover` (backend upload); post editing is still out of scope.
 
 ### Friends and notifications
 
@@ -116,6 +122,8 @@ Do not remove a 501 by returning empty objects, fabricated records or unconditio
 
 ## 6. Cloudinary implementation constraints
 
+Read `src/modules/media/README.md` and the configuration handoff comment in `cloudinary.service.ts` before implementation. They describe environment keys, signed preset setup and SDK configuration; installing the SDK or setting env does not complete the upload flow.
+
 Target flow: FE requests a signed upload → FE uploads directly to Cloudinary → FE asks profile to attach the uploadId → BE verifies and persists the association.
 
 - Only BE holds API secret. Public API key/cloud name may appear in upload responses.
@@ -133,11 +141,11 @@ Target flow: FE requests a signed upload → FE uploads directly to Cloudinary �
 
 ## 7. Mail and environment constraints
 
-- Future Resend integration belongs in MailService; Auth owns recovery tokens, Redis cooldown, expiry and session revocation.
+- Resend integration belongs in MailService; Auth owns recovery tokens, Redis cooldown, expiry and session revocation.
 - Keep existing forgot/reset HTTP contracts. Do not add `/send-email` for FE.
 - Preserve generic forgot-password responses to avoid account enumeration, including provider failure handling.
 - Never log reset links, tokens, email credentials or provider secrets.
-- Proposed config: RESEND_API_KEY and MAIL_FROM; install SDK only as part of an approved integration task.
+- Backend config: RESEND_API_KEY and MAIL_FROM. MailService uses the Resend HTTPS API directly.
 - Keep a single FRONTEND_URL for CORS, trusted origin and reset links. Do not reconstruct trusted email links from client Host/Origin.
 - Environment precedence: process/hosting variables → `.env.${NODE_ENV}` → `.env`; absent NODE_ENV selects development. Set NODE_ENV before startup to select production.
 - Keep env files untracked. If FE/BE deploy cross-site, explicitly test cookie/SameSite behavior before changing security settings.
@@ -146,11 +154,11 @@ Target flow: FE requests a signed upload → FE uploads directly to Cloudinary �
 
 Before any persistence implementation:
 
-1. Confirm the actual DB DDL and migration process, not only schema.ts.
-2. Explain proposed additions and backward compatibility.
-3. Audit data conflicts (especially pending opposite-direction friend requests).
-4. Produce a migration for review; do not modify historical migrations or run reset/push.
-5. Obtain explicit permission before applying to any remote database.
+- [ ] Confirm the actual DB DDL and migration process, not only schema.ts.
+- [ ] Explain proposed additions and backward compatibility.
+- [ ] Audit data conflicts (especially pending opposite-direction friend requests).
+- [ ] Produce a migration for review; do not modify historical migrations or run reset/push.
+- [ ] Obtain explicit permission before applying to any remote database.
 
 Expected proposals: media_uploads plus avatar reference; unordered pending pair uniqueness; notification target/dedupe fields; only necessary pagination indexes.
 
@@ -158,15 +166,15 @@ Do not add new runtime ALTER TABLE statements to DrizzleService startup. Existin
 
 ## 9. Per-task implementation workflow
 
-1. Read git status and preserve work already present. Use a dedicated feature/fix branch.
-2. Name the module and exact API/function being implemented. Identify dependencies still returning 501.
-3. Agree on unresolved contracts/config/schema before coding. Do not silently fill gaps with fabricated endpoints.
-4. Implement the smallest coherent slice. Keep unrelated placeholders untouched.
-5. Update DTOs/response types/docs only where necessary; surface any breaking API change.
-6. Add real success, failure, authorization and concurrency tests appropriate to the slice.
-7. Update the skeleton e2e cases for completed routes: they currently expect 501. Do not keep stale 501 assertions or delete coverage just to pass tests.
-8. Run targeted checks and report actual results and remaining gaps.
-9. Do not commit or push unless the user requests it for the current work.
+- [ ] Read git status and preserve work already present. Use a dedicated feature/fix branch.
+- [ ] Name the module and exact API/function being implemented. Identify dependencies still returning 501.
+- [ ] Agree on unresolved contracts/config/schema before coding. Do not silently fill gaps with fabricated endpoints.
+- [ ] Implement the smallest coherent slice. Keep unrelated placeholders untouched.
+- [ ] Update DTOs/response types/docs only where necessary; surface any breaking API change.
+- [ ] Add real success, failure, authorization and concurrency tests appropriate to the slice.
+- [ ] Update skeleton e2e cases for completed routes; replace stale 501 assertions without deleting coverage.
+- [ ] Run targeted checks and report actual results and remaining gaps.
+- [ ] Verify commit/push authorization for the current work; otherwise leave changes uncommitted.
 
 ## 10. Validation and test interpretation
 
@@ -180,7 +188,7 @@ git diff --check
 
 - The project lint script runs --fix broadly; avoid reformatting unrelated files.
 - `test/api-skeleton.e2e-spec.ts` verifies routes, DTO validation and 401/501 envelopes with mocked DB/token verifier. It does not prove resource authorization, DB constraints or live Cloudinary/Resend behavior.
-- Existing auth e2e tests must keep passing. SMTP is intentionally not migrated in this skeleton.
+- Existing auth e2e tests must keep passing; mail tests mock the Resend API.
 - Use isolated DB integration tests for unique constraints, lock order, rollback and cleanup-vs-attach races once implemented. Never test those invariants only with mocks and claim DB correctness.
 - Mock external integrations in unit tests; use approved sandbox accounts for live integration checks.
 - Completion report: files/behavior changed, checks actually run, migration/config steps required, remaining placeholders and known limits.
