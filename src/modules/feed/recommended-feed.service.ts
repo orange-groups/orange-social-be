@@ -30,9 +30,144 @@ export class RecommendedFeedService {
   private async candidates(viewer: string): Promise<RankedCandidate[]> {
     const rows = await this.drizzle.db.execute<
       Omit<RankedCandidate, 'createdAt'> & { createdAt: string }
-    >(
-      sql`select p.id,p.author_id as "authorId",p.created_at as "createdAt",p.reaction_count as "reactionCount",p.comment_count as "commentCount",exists(select 1 from friendships f where f.user_id=${viewer}::uuid and f.friend_id=p.author_id) as "isFriend" from posts p join users u on u.id=p.author_id where ${this.visible(viewer)} order by p.created_at desc,p.id desc limit 1000`,
-    );
+    >(sql`
+      with base as (
+        select p.id, p.author_id, p.created_at, p.reaction_count, p.comment_count
+        from posts p
+        join users u on u.id = p.author_id
+        where ${this.visible(viewer)}
+        order by p.created_at desc, p.id desc
+        limit 1000
+      ),
+      viewer_friends as (
+        select f.friend_id as user_id
+        from friendships f
+        where f.user_id = ${viewer}::uuid
+      ),
+      viewer_following as (
+        select fl.following_id as user_id
+        from follows fl
+        where fl.follower_id = ${viewer}::uuid
+      ),
+      viewer_network as (
+        select user_id from viewer_friends
+        union
+        select user_id from viewer_following
+      ),
+      post_react_stats as (
+        select
+          pr.post_id,
+          count(*) filter (where pr.type::text in ('love', 'haha', 'wow'))::int as strong_reactions,
+          count(*) filter (where pr.created_at >= clock_timestamp() - interval '2 hours')::int as recent_reactions_2h,
+          count(*) filter (where pr.user_id in (select user_id from viewer_network))::int as friend_reactions
+        from post_reactions pr
+        where pr.post_id in (select id from base)
+        group by pr.post_id
+      ),
+      post_comment_stats as (
+        select
+          c.post_id,
+          count(distinct c.author_id)::int as unique_commenters,
+          count(*) filter (where c.created_at >= clock_timestamp() - interval '2 hours')::int as recent_comments_2h,
+          count(distinct c.author_id) filter (where c.author_id in (select user_id from viewer_network))::int as friend_comments
+        from comments c
+        where c.deleted_at is null
+          and c.post_id in (select id from base)
+        group by c.post_id
+      ),
+      post_save_stats as (
+        select
+          sp.post_id,
+          count(*)::int as save_count,
+          count(*) filter (where sp.created_at >= clock_timestamp() - interval '2 hours')::int as recent_saves_2h
+        from saved_posts sp
+        where sp.post_id in (select id from base)
+        group by sp.post_id
+      ),
+      candidate_authors as (
+        select distinct author_id from base
+      ),
+      author_mutuals as (
+        select f.user_id as author_id, count(*)::int as mutual_count
+        from friendships f
+        where f.user_id in (select author_id from candidate_authors)
+          and f.friend_id in (select user_id from viewer_friends)
+          and f.user_id <> ${viewer}::uuid
+        group by f.user_id
+      ),
+      author_react_affinity as (
+        select p.author_id, count(*)::int as cnt
+        from post_reactions pr
+        join posts p on p.id = pr.post_id
+        where pr.user_id = ${viewer}::uuid
+          and pr.created_at >= clock_timestamp() - interval '30 days'
+          and p.author_id in (select author_id from candidate_authors)
+        group by p.author_id
+      ),
+      author_comment_affinity as (
+        select p.author_id, count(*)::int as cnt
+        from comments c
+        join posts p on p.id = c.post_id
+        where c.author_id = ${viewer}::uuid
+          and c.deleted_at is null
+          and c.created_at >= clock_timestamp() - interval '30 days'
+          and p.author_id in (select author_id from candidate_authors)
+        group by p.author_id
+      ),
+      author_dm_affinity as (
+        select
+          case when conv.user_low = ${viewer}::uuid then conv.user_high else conv.user_low end as author_id,
+          count(*)::int as cnt
+        from chat_messages m
+        join chat_conversations conv on conv.id = m.conversation_id
+        where m.sender_id = ${viewer}::uuid
+          and m.created_at >= clock_timestamp() - interval '14 days'
+          and (conv.user_low = ${viewer}::uuid or conv.user_high = ${viewer}::uuid)
+        group by 1
+      ),
+      author_hidden as (
+        select p.author_id, count(*)::int as cnt
+        from feed_hidden_posts h
+        join posts p on p.id = h.post_id
+        where h.user_id = ${viewer}::uuid
+          and h.created_at >= clock_timestamp() - interval '30 days'
+          and p.author_id in (select author_id from candidate_authors)
+        group by p.author_id
+      )
+      select
+        b.id,
+        b.author_id as "authorId",
+        b.created_at as "createdAt",
+        b.reaction_count as "reactionCount",
+        b.comment_count as "commentCount",
+        (vf.user_id is not null) as "isFriend",
+        (vfl.user_id is not null) as "isFollowing",
+        coalesce(am.mutual_count, 0)::int as "mutualFriendCount",
+        coalesce(prs.strong_reactions, 0)::int as "strongReactionCount",
+        coalesce(pcs.unique_commenters, 0)::int as "uniqueCommenterCount",
+        coalesce(pss.save_count, 0)::int as "saveCount",
+        coalesce(prs.recent_reactions_2h, 0)::int as "recentReactions2h",
+        coalesce(pcs.recent_comments_2h, 0)::int as "recentComments2h",
+        coalesce(pss.recent_saves_2h, 0)::int as "recentSaves2h",
+        coalesce(ara.cnt, 0)::int as "authorReactAffinity30d",
+        coalesce(aca.cnt, 0)::int as "authorCommentAffinity30d",
+        coalesce(ada.cnt, 0)::int as "authorDmAffinity14d",
+        coalesce(prs.friend_reactions, 0)::int as "friendReactions",
+        coalesce(pcs.friend_comments, 0)::int as "friendComments",
+        coalesce(ah.cnt, 0)::int as "hiddenAuthorCount30d"
+      from base b
+      left join viewer_friends vf on vf.user_id = b.author_id
+      left join viewer_following vfl on vfl.user_id = b.author_id
+      left join post_react_stats prs on prs.post_id = b.id
+      left join post_comment_stats pcs on pcs.post_id = b.id
+      left join post_save_stats pss on pss.post_id = b.id
+      left join author_mutuals am on am.author_id = b.author_id
+      left join author_react_affinity ara on ara.author_id = b.author_id
+      left join author_comment_affinity aca on aca.author_id = b.author_id
+      left join author_dm_affinity ada on ada.author_id = b.author_id
+      left join author_hidden ah on ah.author_id = b.author_id
+      order by b.created_at desc, b.id desc
+    `);
     return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) }));
   }
   private async start(viewer: string) {
