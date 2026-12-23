@@ -152,10 +152,10 @@ suite('Account blocking on isolated PostgreSQL', () => {
     }
     expect((await list('/users?q=Bob', C)).items).toMatchObject([{ id: B }]);
     await unblock().expect(200);
-    await call('post', `/friends/requests/${id}/accept`).expect(409);
-    await call('post', '/friends/requests', B)
-      .send({ receiverId: A })
-      .expect(201);
+    expect(
+      (await list('/friends/requests?direction=incoming')).items,
+    ).toMatchObject([{ id }]);
+    await call('post', `/friends/requests/${id}/accept`).expect(200);
   });
 
   it('removes friendship and follows and hides history, including retries and read receipts', async () => {
@@ -192,14 +192,42 @@ suite('Account blocking on isolated PostgreSQL', () => {
     ]);
     expect((await call('get', `/profile/${B}`)).body).toMatchObject({
       data: {
-        isFollowing: false,
-        followerCount: 0,
-        followingCount: 0,
-        relationship: { status: 'none' },
+        isFollowing: true,
+        followerCount: 1,
+        followingCount: 1,
+        relationship: { status: 'friends' },
       },
     });
-    expect(await chat.canSend(A, B)).toBe(false);
+    expect(await chat.canSend(A, B)).toBe(true);
+    expect(await chat.canSend(B, A)).toBe(true);
   });
+
+  it.each([true, false])(
+    'restores only the original follow after both unblock (first blocker lifts first: %s)',
+    async (first) => {
+      await db.client`INSERT INTO follows(follower_id,following_id,created_at)
+      VALUES (${B},${A},'2026-01-01T12:00:00.123456Z')`;
+      await block().expect(200);
+      await block().expect(200);
+      await block(A, B).expect(200);
+      const liftFirst = () => (first ? unblock() : unblock(A, B));
+      const liftLast = () => (first ? unblock(A, B) : unblock());
+      await liftFirst().expect(200);
+      await liftFirst().expect(200);
+      expect(await db.client`SELECT * FROM follows`).toHaveLength(0);
+      await liftLast().expect(200);
+      await liftLast().expect(200);
+      expect(
+        await db.client`SELECT follower_id, following_id,
+      created_at='2026-01-01T12:00:00.123456Z' AS original FROM follows`,
+      ).toEqual([{ follower_id: B, following_id: A, original: true }]);
+      expect(await db.client`SELECT * FROM friendships`).toHaveLength(0);
+      await db.client`DELETE FROM follows`;
+      await block().expect(200);
+      await unblock().expect(200);
+      expect(await db.client`SELECT * FROM follows`).toHaveLength(0);
+    },
+  );
 
   it('applies visibility to feeds, saved items, previous IDs and comments on a third-party post', async () => {
     const post = randomUUID(),

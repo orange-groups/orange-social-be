@@ -8,7 +8,8 @@ import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto
 import type { Page } from '../../common/types/page';
 import type { UserSummary } from '../../common/types/user-summary';
 import { DrizzleService } from '../../database/drizzle.service';
-import { follows, userBlocks, users } from '../../database/schema';
+import { follows, friendships, userBlocks, users } from '../../database/schema';
+import type { DatabaseTransaction } from '../../database/types/transaction';
 import { NotificationsService } from '../notifications/notifications.service';
 import { readFriendCursor, toFriendPage } from './friend-list-pagination';
 import { FriendsRepository } from './repositories/friends.repository';
@@ -35,27 +36,24 @@ export class BlocksService {
       if (!(await this.friends.lockActivePair(tx, blockerId, blockedId))) {
         throw new NotFoundException('Không tìm thấy người dùng.');
       }
-      if (!blocked) {
-        const removed = await tx
-          .delete(userBlocks)
-          .where(
-            and(
-              eq(userBlocks.blockerId, blockerId),
-              eq(userBlocks.blockedId, blockedId),
-            ),
-          )
-          .returning({ id: userBlocks.blockedId });
-        return removed.length > 0;
-      }
+      if (!blocked) return this.unblock(tx, blockerId, blockedId);
       const added = await tx
         .insert(userBlocks)
         .values({ blockerId, blockedId })
         .onConflictDoNothing()
         .returning({ id: userBlocks.blockedId });
       if (!added.length) return false;
-      await this.friends.deleteFriendshipPair(tx, blockerId, blockedId);
-      await this.friends.cancelPairRequests(tx, blockerId, blockedId);
-      await tx
+      const edges = await this.friends.deleteFriendshipPair(
+        tx,
+        blockerId,
+        blockedId,
+      );
+      const pending = await this.friends.cancelPairRequests(
+        tx,
+        blockerId,
+        blockedId,
+      );
+      const following = await tx
         .delete(follows)
         .where(
           or(
@@ -68,12 +66,68 @@ export class BlocksService {
               eq(follows.followingId, blockerId),
             ),
           ),
-        );
+        )
+        .returning({
+          followerId: follows.followerId,
+          createdAt: sql<string>`${follows.createdAt}::text`,
+        });
+      if (edges.length || pending.length || following.length) {
+        await tx
+          .update(userBlocks)
+          .set({
+            priorRelationships: {
+              friendships: edges,
+              follows: following,
+              requestIds: pending.map((row) => row.id),
+            },
+          })
+          .where(this.direction(blockerId, blockedId));
+      }
       return true;
     });
     if (changed)
       this.notifications.relationshipsChanged([blockerId, blockedId]);
     return { userId: blockedId, blocked };
+  }
+
+  private direction(from: string, to: string) {
+    return and(eq(userBlocks.blockerId, from), eq(userBlocks.blockedId, to));
+  }
+
+  private async unblock(tx: DatabaseTransaction, a: string, b: string) {
+    const [removed] = await tx
+      .delete(userBlocks)
+      .where(this.direction(a, b))
+      .returning({ prior: userBlocks.priorRelationships });
+    if (!removed) return false;
+    const { prior } = removed;
+    if (!prior) return true;
+
+    // A reverse block must keep the original snapshot until the last unblock.
+    const remaining = await tx
+      .update(userBlocks)
+      .set({ priorRelationships: prior })
+      .where(this.direction(b, a))
+      .returning({ id: userBlocks.blockerId });
+    if (remaining.length) return true;
+
+    const peer = (id: string) => (id === a ? b : a);
+    for (const { userId, createdAt } of prior.friendships) {
+      await tx.insert(friendships).values({
+        userId,
+        friendId: peer(userId),
+        createdAt: sql`${createdAt}::timestamptz`,
+      });
+    }
+    for (const { followerId, createdAt } of prior.follows) {
+      await tx.insert(follows).values({
+        followerId,
+        followingId: peer(followerId),
+        createdAt: sql`${createdAt}::timestamptz`,
+      });
+    }
+    await this.friends.restorePairRequests(tx, a, b, prior.requestIds);
+    return true;
   }
 
   async list(

@@ -5,6 +5,7 @@ import {
   varchar,
   text,
   integer,
+  jsonb,
   boolean,
   timestamp,
   primaryKey,
@@ -165,6 +166,12 @@ export const friendships = pgTable(
 // 4. FOLLOWS AND BLOCKS
 // =====================
 
+type SuspendedRelationships = {
+  friendships: { userId: string; createdAt: string }[];
+  follows: { followerId: string; createdAt: string }[];
+  requestIds: string[];
+};
+
 export const userBlocks = pgTable(
   'user_blocks',
   {
@@ -174,6 +181,9 @@ export const userBlocks = pgTable(
     blockedId: uuid('blocked_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    priorRelationships: jsonb(
+      'prior_relationships',
+    ).$type<SuspendedRelationships>(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
