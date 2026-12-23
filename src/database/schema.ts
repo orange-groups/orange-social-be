@@ -29,7 +29,14 @@ export const requestStatusEnum = pgEnum('request_status', [
   'cancelled',
 ]);
 
-export const reactionEnum = pgEnum('reaction_type', ['like', 'love']);
+export const reactionEnum = pgEnum('reaction_type', [
+  'like',
+  'love',
+  'haha',
+  'wow',
+  'sad',
+  'angry',
+]);
 
 export const mediaTypeEnum = pgEnum('media_type', ['image', 'video']);
 
