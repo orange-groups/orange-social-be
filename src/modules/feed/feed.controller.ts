@@ -37,6 +37,14 @@ export class FeedController {
   ) {
     return this.feed.getFeed(user.sub, query, 'following_latest');
   }
+  @Get('recommended/:sessionId/updates')
+  updates(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.recommended.updates(user.sub, sessionId);
+  }
+
   @Put('hidden/:postId')
   hide(
     @CurrentUser() user: AccessTokenPayload,
