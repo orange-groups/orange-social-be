@@ -1,35 +1,129 @@
-# Chat — kế hoạch chờ contract và schema
+# Guide triển khai Chat
 
-[Mục lục và quy ước chung](README.md)
+[Mục lục module](README.md)
 
-## Hiện trạng
+## 1. Module dùng để làm gì?
 
-`src/modules/chat/` có controller/service rỗng, ChatGateway trả Hello world cho event mẫu `message` bằng tham số any. Đây **không phải tính năng chat đã chạy an toàn**; không tái sử dụng event mẫu như production contract.
+Lưu lịch sử và gửi tin giữa các thành viên được phép. Dự kiến dùng JWT,
+PostgreSQL và Socket.IO. Hiện chỉ có gateway Hello world, chưa có REST contract
+hoặc schema conversations/members/messages. **Các JSON bên dưới là đề xuất cần
+duyệt; không phải tên route/event hay contract đang chạy.**
 
-`src/database/schema.ts` hiện không có conversations/members/messages. Cần duyệt schema và contract trước khi triển khai; không trả lịch sử tin nhắn giả.
+## 2. Trình tự theo từng API/luồng dự kiến
 
-## Các quyết định bắt buộc
+Trước khi code cần chốt chat một-một/group, quyền sau unfriend/block, schema,
+retention/read-delivery và hosting hỗ trợ Socket.IO dài hạn. Migration chỉ chạy
+remote khi được phép riêng. Không tự dùng Redis recovery làm chat pub/sub.
 
-- MVP chat một-một hay group; ai được mở conversation/gửi tin, quy tắc sau unfriend/block nếu có.
-- REST routes/DTO cho list conversation/history, Socket.IO namespace/events/ack/errors, handshake credential và token-expiry behavior.
-- Schema conversation/membership/message; PK/FK/index, retention/deletion, trạng thái delivered/read và last-read marker.
-- Ordering/cursor, clientMessageId hoặc idempotency key và uniqueness theo sender/conversation; retry/reconnect có phát lại thế nào.
-- Có media không; media riêng tư không được dùng mặc định avatar Public preset.
+### API 1 — Danh sách cuộc trò chuyện (chờ chốt route/method)
 
-## Trình tự đề xuất sau duyệt
+**Input query đề xuất:** Bearer token và pagination:
 
-1. Migration schema/index sau review, không thêm DDL startup hoặc chạy lên DB remote tự động.
-2. Implement ChatService membership checks và persistence, sau đó mới bind controller/gateway. Query history bounded, order có tie-breaker rõ ràng.
-3. Authenticate handshake bằng cơ chế xác minh token hiện có; lấy senderId từ credential, không payload. Xử lý token hết hạn/revocation và reconnect theo contract.
-4. Validate DTO từng event; kiểm tra membership trên join/send/history/read và mọi hành động đặc quyền, không chỉ handshake. Server tự dựng room từ conversation hợp lệ, không join chuỗi room tùy ý của client.
-5. Persist message và idempotency atomically trước broadcast/ack thành công. Sender/timestamp/order authoritative do server cấp; retry không tạo row mới.
-6. Phát tin chỉ cho thành viên được phép sau commit; xử lý race thu hồi membership với room subscription, không coi việc đã join room là đủ quyền mãi mãi. Lỗi emit không rollback message đã lưu; client có thể resync lịch sử.
-7. Last-read update monotonic theo message thuộc conversation; cleanup listeners/connections khi disconnect/logout, không đăng ký listener lặp.
+```json
+{ "limit": 10, "cursor": null }
+```
 
-## Cấu hình và vận hành
+**Output đề xuất — HTTP `200 OK`, ví dụ danh sách rỗng:**
 
-Không có env chat/provider contract mới được chốt. Kiểm tra hosting thực tế có hỗ trợ long-lived Socket.IO trước khi chọn deployment. Chỉ đề xuất Redis adapter khi có yêu cầu nhiều instance; Redis recovery hiện có không tự trở thành hạ tầng pub/sub chat. Không log nội dung private message/JWT.
+```json
+{ "success": true, "data": { "items": [], "nextCursor": null, "hasMore": false } }
+```
 
-## Kiểm thử nghiệm thu
+- [ ] Controller/service
+  - [ ] Chốt item DTO/order/cursor, validate query; chỉ list conversation có membership hợp lệ.
+  - [ ] Query bounded, allowlist user/message preview sau khi duyệt phạm vi dữ liệu riêng.
+- [ ] FE và kiểm thử
+  - [ ] Test user không thấy conversation người khác, paging ổn định và membership bị thu hồi.
 
-Handshake sai/hết hạn, nonmember join/send/history/read, giả senderId/roomId, duplicate retry, ordering khi timestamp trùng, reconnect/resync và membership bị thu hồi. Unit mock transport, DB integration cho uniqueness/rollback/order, e2e dùng Socket.IO client tương thích chỉ sau khi duyệt dependency. Không dùng việc gateway compile được làm bằng chứng bảo mật.
+### API 2 — Lịch sử tin nhắn (chờ chốt route/method)
+
+**Input đề xuất:** conversationId trên path và query:
+
+```json
+{ "limit": 20, "cursor": null }
+```
+
+**Output đề xuất — HTTP `200 OK`, ví dụ danh sách rỗng:**
+
+```json
+{ "success": true, "data": { "items": [], "nextCursor": null, "hasMore": false } }
+```
+
+- [ ] Controller/service
+  - [ ] Validate UUID/query và membership ở mỗi lần đọc, không dựa vào việc đã join socket room.
+  - [ ] Chốt message DTO/order/tie-breaker, keyset bounded để không tải hết lịch sử.
+- [ ] FE và kiểm thử
+  - [ ] Resync khi reconnect, dedupe theo message ID; test timestamp trùng và membership bị thu hồi.
+
+### Luồng 3 — Kết nối socket/join conversation (event và credential chờ chốt)
+
+**Input join đề xuất sau handshake đã xác thực:**
+
+```json
+{ "conversationId": "<conversation-uuid>" }
+```
+
+**Output ack đề xuất, không phải HTTP response:**
+
+```json
+{ "ok": true, "conversationId": "<conversation-uuid>" }
+```
+
+- [ ] Gateway/service
+  - [ ] Chốt namespace/events/ack/error/credential; thay gateway any/Hello world bằng contract đã duyệt.
+  - [ ] Verify token handshake, xử lý expiry/revocation/reconnect; kiểm tra membership khi join.
+  - [ ] Server dựng room từ conversation hợp lệ, không join room tùy ý client gửi.
+- [ ] Kiểm thử
+  - [ ] Test token sai/hết hạn, room giả, nonmember và race thu hồi membership/subscription.
+
+### Luồng 4 — Gửi/nhận tin (event chờ chốt)
+
+**Input đề xuất:**
+
+```json
+{ "conversationId": "<conversation-uuid>", "clientMessageId": "<client-message-uuid>", "content": "Xin chào!" }
+```
+
+**Output ack đề xuất, không dùng HTTP interceptor:**
+
+```json
+{
+  "ok": true,
+  "message": { "id": "<message-uuid>", "conversationId": "<conversation-uuid>", "senderId": "<authenticated-user-uuid>", "content": "Xin chào!", "createdAt": "2026-11-11T08:00:00.000Z" }
+}
+```
+
+- [ ] Gateway/service/database
+  - [ ] Validate từng event, sender từ credential; recheck membership lúc send.
+  - [ ] Persist message/idempotency atomic; unique key theo sender/conversation/clientMessageId, retry không tạo row mới.
+  - [ ] Sender/timestamp/order do server quyết định; broadcast/ack success sau commit và chỉ tới thành viên được phép.
+  - [ ] Emit lỗi không rollback message đã lưu; cho phép lấy lại qua history.
+- [ ] FE và kiểm thử
+  - [ ] Chốt pending/sent/failed, retry/reconnect/resync và ordering trước khi tích hợp.
+  - [ ] Test giả sender, duplicate retry, nonmember, timestamp trùng và DB rollback/uniqueness.
+
+### Luồng 5 — Đánh dấu đã đọc (REST hay event chờ chốt)
+
+**Input đề xuất:**
+
+```json
+{ "conversationId": "<conversation-uuid>", "lastReadMessageId": "<message-uuid>" }
+```
+
+**Output ack đề xuất nếu chọn socket:**
+
+```json
+{ "ok": true, "conversationId": "<conversation-uuid>", "lastReadMessageId": "<message-uuid>" }
+```
+
+- [ ] Service/database
+  - [ ] Kiểm tra membership và message thuộc conversation; last-read chỉ tiến, không lùi khi request cũ đến muộn.
+- [ ] FE và kiểm thử
+  - [ ] Test nonmember/message khác conversation và concurrent last-read.
+  - [ ] Cleanup listener/connection khi disconnect/logout, không đăng ký trùng.
+
+## 3. Nghiệm thu
+
+- [ ] Chốt schema/contract/ack/errors và cập nhật DTO/docs trước khi viết runtime; chưa có API tạo conversation, cần chốt riêng nếu thuộc scope.
+- [ ] Test DB persistence/ordering/rollback, Socket.IO e2e sau duyệt dependency; không log private messages/JWT.
+- [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), không coi gateway compile là chat đã bảo mật.
