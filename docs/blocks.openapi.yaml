@@ -9,7 +9,7 @@ paths:
     parameters:
       - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
     put:
-      summary: Block an account and remove friendships, pending invitations and follows in both directions
+      summary: Block an account and suspend friendships, pending invitations and follows in both directions
       responses:
         '200': {$ref: '#/components/responses/State'}
         '400': {description: Invalid UUID or self}
@@ -20,7 +20,7 @@ paths:
           headers:
             Retry-After: {schema: {type: integer, minimum: 1}, description: Seconds to wait}
     delete:
-      summary: Remove only the caller's block, without restoring relationships
+      summary: Remove the caller's block and restore saved relationships when neither account blocks the other
       responses:
         '200': {$ref: '#/components/responses/State'}
         '400': {description: Invalid UUID or self}

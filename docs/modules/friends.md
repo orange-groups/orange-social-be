@@ -183,6 +183,7 @@ Query qua URL, bỏ cursor trang đầu; limit mặc định 10, tối đa 50.
 ### Chặn tài khoản — `/blocks`
 
 Áp dụng [0007_user_blocks.sql](../../migrations/0007_user_blocks.sql) sau 0006,
+tiếp theo là [0008_block_relationships.sql](../../migrations/0008_block_relationships.sql)
 trước khi chạy backend mới. Các truy vấn hồ sơ, bài viết và chat cần bảng
 `user_blocks` ngay cả khi chưa có lượt chặn nào. Xem [OpenAPI](../blocks.openapi.yaml).
 
@@ -195,7 +196,9 @@ trước khi chạy backend mới. Các truy vấn hồ sơ, bài viết và cha
   `fullName`, `avatarUrl` để nhận diện người cần bỏ chặn.
 - Chặn khóa cặp người dùng theo UUID, tạo lượt chặn, xóa tình bạn và theo dõi
   hai chiều, chuyển lời mời `pending` sang `cancelled` trong cùng transaction.
-  Bỏ chặn chỉ xóa lượt chặn của người gọi. Các quan hệ cũ không tự khôi phục.
+  Lưu trạng thái trước khi chặn trong `prior_relationships`. Khi không còn
+  bên nào chặn, khôi phục tình bạn, từng chiều theo dõi và đúng các lời mời
+  đang chờ trước đó. Lượt chặn trước 0008 không có dữ liệu để khôi phục.
 - Khi còn ít nhất một lượt chặn, hai bên không tìm thấy hồ sơ, bài viết và
   bình luận của nhau qua API thành viên. Cả hai không thể gửi lời mời, theo
   dõi, tương tác với bài của nhau, nhắn tin, gửi trạng thái đang gõ hay xem
@@ -203,7 +206,7 @@ trước khi chạy backend mới. Các truy vấn hồ sơ, bài viết và cha
 - Lịch sử chat, thông báo, bình luận và cảm xúc cũ được lưu. Chat và thông báo
   từ người kia bị ẩn; bài đã lưu có thể hiện là không khả dụng. Tổng bình luận
   và cảm xúc của bài vẫn tính toàn bộ tương tác. Sau khi cả hai bỏ chặn, có
-  thể đọc lại lịch sử chat; cần kết bạn lại để gửi tin.
+  thể đọc lại lịch sử chat và gửi tin nếu đã là bạn bè.
 - Sau commit có thay đổi, Socket.IO tại `/notifications/socket.io` gửi
   `relationships:changed` không kèm dữ liệu tới hai tài khoản để tải lại quyền.
   Thao tác chặn không tạo thông báo cho người kia.

@@ -119,11 +119,31 @@ export class FriendsRepository {
   }
 
   async cancelPairRequests(tx: DatabaseTransaction, a: string, b: string) {
-    await tx
+    return tx
       .update(friendRequests)
       .set({ status: 'cancelled', updatedAt: new Date() })
       .where(
         and(eq(friendRequests.status, 'pending'), this.pairPredicate(a, b)),
+      )
+      .returning({ id: friendRequests.id });
+  }
+
+  async restorePairRequests(
+    tx: DatabaseTransaction,
+    a: string,
+    b: string,
+    ids: string[],
+  ) {
+    if (!ids.length) return;
+    await tx
+      .update(friendRequests)
+      .set({ status: 'pending', updatedAt: new Date() })
+      .where(
+        and(
+          inArray(friendRequests.id, ids),
+          eq(friendRequests.status, 'cancelled'),
+          this.pairPredicate(a, b),
+        ),
       );
   }
 
@@ -255,19 +275,19 @@ export class FriendsRepository {
       .onConflictDoNothing();
   }
 
-  async deleteFriendshipPair(
-    tx: DatabaseTransaction,
-    a: string,
-    b: string,
-  ): Promise<void> {
-    await tx
+  async deleteFriendshipPair(tx: DatabaseTransaction, a: string, b: string) {
+    return tx
       .delete(friendships)
       .where(
         or(
           and(eq(friendships.userId, a), eq(friendships.friendId, b)),
           and(eq(friendships.userId, b), eq(friendships.friendId, a)),
         ),
-      );
+      )
+      .returning({
+        userId: friendships.userId,
+        createdAt: sql<string>`${friendships.createdAt}::text`,
+      });
   }
 
   async listPendingRequests(

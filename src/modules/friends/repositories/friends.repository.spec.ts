@@ -55,10 +55,53 @@ describe('FriendsRepository G1 SQL contracts', () => {
   it('removes both directed edges in one DELETE, leaving other pairs untouched', async () => {
     await repository.deleteFriendshipPair(tx, A, B);
     expect(queries).toHaveLength(1);
-    expect(queries[0].sql).toBe(
+    expect(queries[0].sql).toContain(
       'delete from "friendships" where (("friendships"."user_id" = $1 and "friendships"."friend_id" = $2) or ("friendships"."user_id" = $3 and "friendships"."friend_id" = $4))',
     );
     expect(queries[0].params).toEqual([A, B, B, A]);
+  });
+
+  it('cancels only pending requests in either direction and returns their ids', async () => {
+    await repository.cancelPairRequests(tx, A, B);
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toMatch(
+      /^update "friend_requests" set "status" = \$1/,
+    );
+    expect(queries[0].sql).toMatch(/returning "id"$/);
+    expect(queries[0].params).toEqual([
+      'cancelled',
+      expect.any(String),
+      'pending',
+      A,
+      B,
+      B,
+      A,
+    ]);
+  });
+
+  it('restores only cancelled requests of the pair by id', async () => {
+    const id = '00000000-0000-4000-8000-0000000000c1';
+    await repository.restorePairRequests(tx, A, B, [id]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toMatch(
+      /^update "friend_requests" set "status" = \$1/,
+    );
+    expect(queries[0].sql).toContain('"friend_requests"."id" in ($3)');
+    expect(queries[0].params).toEqual([
+      'pending',
+      expect.any(String),
+      id,
+      'cancelled',
+      A,
+      B,
+      B,
+      A,
+    ]);
+  });
+
+  it('does not query when there are no requests to restore', async () => {
+    await repository.restorePairRequests(tx, A, B, []);
+    expect(queries).toHaveLength(0);
   });
 
   it('uses a row lock on request state after pair discovery', async () => {
