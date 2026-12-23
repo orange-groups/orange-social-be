@@ -1,6 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { savedPosts } from '../../database/schema';
 import { PostsService } from '../posts/posts.service';
 import type { ListSavedDto } from './saved.dto';
@@ -61,6 +62,7 @@ export class SavedService {
             ? sql`exists (select 1 from posts p join users u on u.id=p.author_id
                 where p.id=${savedPosts.postId} and p.deleted_at is null
                   and p.group_id is null and u.deleted_at is null
+                  and ${notBlocked(userId, sql`p.author_id`)}
                   and (p.author_id=${userId}::uuid or p.privacy='public' or (p.privacy='friends'
                     and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id)))
                   ${query.q ? sql`and (strpos(lower(coalesce(p.content,'')),lower(${query.q}))>0 or strpos(lower(u.full_name),lower(${query.q}))>0 or strpos(lower(u.username),lower(${query.q}))>0)` : sql``}

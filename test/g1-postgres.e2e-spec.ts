@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { FriendsService } from '../src/modules/friends/friends.service';
@@ -51,6 +53,12 @@ suite('G1 production repository/service on isolated PostgreSQL', () => {
       CREATE UNIQUE INDEX friend_requests_pending_unique ON friend_requests(sender_id,receiver_id) WHERE status='pending';
       CREATE TABLE friendships(user_id uuid NOT NULL REFERENCES users(id), friend_id uuid NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id,friend_id), CHECK(user_id <> friend_id));
     `);
+    await client.unsafe(
+      await readFile(
+        resolve(__dirname, '../migrations/0007_user_blocks.sql'),
+        'utf8',
+      ),
+    );
     const provider = {
       db: drizzle(client, { schema }),
     } as unknown as DrizzleService;

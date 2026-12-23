@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { users } from '../../database/schema';
 import { FriendsService } from '../friends/friends.service';
 import { FollowsService, type FollowSummary } from '../friends/follows.service';
@@ -91,7 +92,12 @@ export class ProfileService {
     const [row] = await this.drizzle.db
       .select(PUBLIC_PROFILE_COLUMNS)
       .from(users)
-      .where(activeProfile(userId))
+      .where(
+        and(
+          activeProfile(userId),
+          viewerId ? notBlocked(viewerId, users.id) : undefined,
+        ),
+      )
       .limit(1);
     if (!row) throw new NotFoundException('Không tìm thấy hồ sơ.');
 

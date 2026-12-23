@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   ConnectedSocket,
@@ -136,6 +137,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection {
     const message = await this.chat
       .send(userId, dto)
       .catch((error: unknown) => {
+        if (error instanceof ForbiddenException)
+          throw new WsException('FORBIDDEN');
         if (error instanceof WriteRateException) {
           throw new WsException({
             code: 'TOO_MANY_REQUESTS',

@@ -27,8 +27,8 @@ describe('FriendsRepository G1 SQL contracts', () => {
 
   it('locks active users in stable UUID order using NO KEY UPDATE for either direction', async () => {
     rows = [[A], [B]];
-    await expect(repository.lockPair(tx, B, A)).resolves.toBe(true);
-    await expect(repository.lockPair(tx, A, B)).resolves.toBe(true);
+    await expect(repository.lockActivePair(tx, B, A)).resolves.toBe(true);
+    await expect(repository.lockActivePair(tx, A, B)).resolves.toBe(true);
     for (const query of queries) {
       expect(query.sql).toMatch(/"users"\."deleted_at" is null/);
       expect(query.sql).toMatch(
@@ -37,6 +37,14 @@ describe('FriendsRepository G1 SQL contracts', () => {
     }
     expect(queries[0].params).toEqual([B, A]);
     expect(queries[1].params).toEqual([A, B]);
+  });
+
+  it('checks both block directions in a fresh statement after the pair lock', async () => {
+    rows = [[A], [B]];
+    await expect(repository.lockPair(tx, A, B)).resolves.toBe(true);
+    expect(queries[0].sql).toMatch(/for no key update$/);
+    expect(queries[1].sql).toContain('FROM user_blocks');
+    expect(queries[1].params).toEqual([A, B, B, A]);
   });
 
   it('does not treat one active user as a complete pair', async () => {

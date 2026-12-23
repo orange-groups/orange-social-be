@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { BlocksController } from './blocks.controller';
+import { BlocksService } from './blocks.service';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
 import { FollowsController } from './follows.controller';
@@ -9,8 +11,8 @@ import { FriendsRepository } from './repositories/friends.repository';
 
 @Module({
   imports: [AuthModule, NotificationsModule],
-  controllers: [FriendsController, FollowsController],
-  providers: [FriendsService, FriendsRepository, FollowsService],
+  controllers: [FriendsController, FollowsController, BlocksController],
+  providers: [FriendsService, FriendsRepository, FollowsService, BlocksService],
   exports: [FriendsService, FollowsService],
 })
 export class FriendsModule {}
