@@ -1,6 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Redis } from '@upstash/redis';
+import { AuthRedisService } from '../auth-redis.service';
 
 export const VERIFICATION_MINUTES = 10;
 export const RESEND_SECONDS = 60;
@@ -43,7 +42,7 @@ const CONSUME = `
 
 @Injectable()
 export class VerificationCodeRepository {
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly redisService: AuthRedisService) {}
 
   private async run(
     id: string,
@@ -52,12 +51,7 @@ export class VerificationCodeRepository {
     args: (string | number)[],
   ): Promise<number> {
     try {
-      const redis = new Redis({
-        url: this.config.getOrThrow<string>('UPSTASH_REDIS_REST_URL'),
-        token: this.config.getOrThrow<string>('UPSTASH_REDIS_REST_TOKEN'),
-        retry: false,
-        signal: AbortSignal.timeout(5000),
-      });
+      const redis = this.redisService.client();
       const result = await redis.eval(
         script,
         keys.map((key) => `email-verify:{${id}}:${key}`),

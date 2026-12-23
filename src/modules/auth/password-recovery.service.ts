@@ -5,12 +5,12 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Redis } from '@upstash/redis';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
 import { users } from '../../database/schema';
 import { MailService } from '../mail/mail.service';
+import { AuthRedisService } from './auth-redis.service';
 import { hashPassword } from './password-hash';
 
 const RECOVERY_MESSAGE =
@@ -24,18 +24,8 @@ export class PasswordRecoveryService {
     private readonly database: DrizzleService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly redisService: AuthRedisService,
   ) {}
-
-  private redisClient(): Redis {
-    const url = this.config.get<string>('UPSTASH_REDIS_REST_URL');
-    const token = this.config.get<string>('UPSTASH_REDIS_REST_TOKEN');
-    if (!url || !token) {
-      throw new ServiceUnavailableException(
-        'Dịch vụ khôi phục mật khẩu chưa được cấu hình.',
-      );
-    }
-    return new Redis({ url, token });
-  }
 
   private getResetUrl(): URL {
     const frontendUrl = this.config.get<string>('FRONTEND_URL') ?? '';
@@ -54,7 +44,7 @@ export class PasswordRecoveryService {
   }
 
   async forgotPassword(email: string): Promise<{ message: string }> {
-    const redis = this.redisClient();
+    const redis = this.redisService.client();
     const resetLink = this.getResetUrl();
     this.mail.assertConfigured();
     const normalizedEmail = email.trim().toLowerCase();
@@ -111,12 +101,12 @@ export class PasswordRecoveryService {
     token: string,
     newPassword: string,
   ): Promise<{ message: string }> {
-    const redis = this.redisClient();
+    const redis = this.redisService.client();
     // Hash before consuming the one-time token.
     const passwordHash = await hashPassword(newPassword);
     let userId: string | null;
     try {
-      userId = await redis.getdel<string>(this.tokenKey(token));
+      userId = await redis.getdel(this.tokenKey(token));
     } catch {
       throw new ServiceUnavailableException(
         'Dịch vụ khôi phục mật khẩu tạm thời không khả dụng.',

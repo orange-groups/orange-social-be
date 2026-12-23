@@ -11,6 +11,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
 import { users } from '../../database/schema';
 import { FriendsService } from '../friends/friends.service';
+import { FollowsService, type FollowSummary } from '../friends/follows.service';
 import { MediaService } from '../media/media.service';
 import type {
   AvatarResponseDto,
@@ -47,9 +48,11 @@ function activeProfile(userId: string) {
 function toMyProfile(
   row: ProfileRow,
   friendCount: number,
+  summary: FollowSummary,
 ): MyProfileResponseDto {
   return {
     ...row,
+    ...summary,
     dateOfBirth: row.dateOfBirth?.toISOString().slice(0, 10) ?? null,
     createdAt: row.createdAt.toISOString(),
     friendCount,
@@ -62,6 +65,7 @@ export class ProfileService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly friends: FriendsService,
+    private readonly follows: FollowsService,
     private readonly media: MediaService,
     private readonly managed: ManagedMediaService,
   ) {}
@@ -73,7 +77,11 @@ export class ProfileService {
       .where(activeProfile(userId))
       .limit(1);
     if (!row) throw new NotFoundException('Không tìm thấy hồ sơ.');
-    return toMyProfile(row, await this.friends.countFriends(userId));
+    const [count, summary] = await Promise.all([
+      this.friends.countFriends(userId),
+      this.follows.summary(userId, userId),
+    ]);
+    return toMyProfile(row, count, summary);
   }
 
   async getProfile(
@@ -87,11 +95,12 @@ export class ProfileService {
       .limit(1);
     if (!row) throw new NotFoundException('Không tìm thấy hồ sơ.');
 
-    const [friendCount, relationship] = await Promise.all([
+    const [friendCount, relationship, summary] = await Promise.all([
       this.friends.countFriends(row.id),
       viewerId === null
         ? { status: 'none' as const, requestId: null }
         : this.friends.getRelationship(viewerId, row.id),
+      this.follows.summary(viewerId, row.id),
     ]);
     return {
       id: row.id,
@@ -103,6 +112,7 @@ export class ProfileService {
       createdAt: row.createdAt.toISOString(),
       friendCount,
       relationship,
+      ...summary,
     };
   }
 
@@ -151,7 +161,11 @@ export class ProfileService {
         .where(activeProfile(userId))
         .returning(MY_PROFILE_COLUMNS);
       if (!row) throw new NotFoundException('Không tìm thấy hồ sơ.');
-      return toMyProfile(row, await this.friends.countFriends(userId, tx));
+      return toMyProfile(
+        row,
+        await this.friends.countFriends(userId, tx),
+        await this.follows.summary(userId, userId, tx),
+      );
     });
   }
 
