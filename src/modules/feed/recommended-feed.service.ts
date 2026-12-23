@@ -15,6 +15,7 @@ import {
   type RankedCandidate,
 } from './recommendation-ranker';
 type Session = { id: string; mode: 'ranked' | 'fallback'; expiresAt: string };
+const MAX_RANKED_CANDIDATES = 60;
 @Injectable()
 export class RecommendedFeedService {
   constructor(
@@ -37,7 +38,7 @@ export class RecommendedFeedService {
         join users u on u.id = p.author_id
         where ${this.visible(viewer)}
         order by p.created_at desc, p.id desc
-        limit 1000
+        limit ${MAX_RANKED_CANDIDATES}
       ),
       viewer_friends as (
         select f.friend_id as user_id
@@ -216,7 +217,7 @@ export class RecommendedFeedService {
   }
   private decode(cursor: string) {
     const match = /^([0-9a-f-]{36}):([0-9]{1,4})$/i.exec(cursor);
-    if (!match || !isUUID(match[1]) || Number(match[2]) > 1000)
+    if (!match || !isUUID(match[1]) || Number(match[2]) > MAX_RANKED_CANDIDATES)
       throw new BadRequestException('Cursor đề xuất không hợp lệ.');
     return { id: match[1], position: Number(match[2]) };
   }
@@ -238,7 +239,7 @@ export class RecommendedFeedService {
     const items: PostResponseDto[] = [];
     let more = false;
     // Scan persisted positions, rechecking authorization on every batch and hydration.
-    while (position < 1000) {
+    while (position < MAX_RANKED_CANDIDATES) {
       const rows = await this.drizzle.db.execute<{
         id: string;
         position: number;
