@@ -6,8 +6,7 @@ Các ví dụ `data` dưới đây nằm trong envelope `{ success: true, data }
 
 ## Cảm xúc
 
-- `PUT /posts/:postId/reaction` nhận `{ "type": "like" }` hoặc
-  `{ "type": "love" }`. Bỏ `type` vẫn là `love` cho client cũ.
+- `PUT /posts/:postId/reaction` nhận `{ "type": "love" | "like" | "haha" | "wow" | "sad" | "angry" }`. Bỏ `type` vẫn là `love` cho client cũ.
 - `DELETE /posts/:postId/reaction` gỡ cảm xúc hiện tại.
 - Cả hai trả 200, `{ postId, reactionCount, currentUserReaction }`. Gỡ trả
   `currentUserReaction: null`. Đếm người đã bày tỏ cảm xúc, không đếm số lần

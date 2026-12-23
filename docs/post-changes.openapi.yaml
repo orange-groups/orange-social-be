@@ -79,7 +79,7 @@ components:
         revision: {type: integer, minimum: 1}
         commentCount: {type: integer, minimum: 0}
         reactionCount: {type: integer, minimum: 0}
-        currentUserReaction: {type: string, nullable: true, enum: [like, love, null]}
+        currentUserReaction: {type: string, nullable: true, enum: [love, like, haha, wow, sad, angry, null]}
     Post:
       allOf:
         - {$ref: '#/components/schemas/Counters'}

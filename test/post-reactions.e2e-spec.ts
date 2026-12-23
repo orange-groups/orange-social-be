@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApi } from '../src/common/configure-http-api';
 import { DrizzleService } from '../src/database/drizzle.service';
 import { AuthSessionService } from '../src/modules/auth/auth-session.service';
+import { POST_REACTIONS } from '../src/modules/posts/types/post.types';
 import { ReactionsService } from '../src/modules/reactions/reactions.service';
 
 const USER = '00000000-0000-4000-8000-000000000001';
@@ -72,7 +73,7 @@ describe('Post reactions HTTP', () => {
     });
   });
 
-  it('accepts an explicit like but rejects invalid reactions or forged actors', async () => {
+  it('accepts all supported reactions and rejects invalid reactions or forged actors', async () => {
     const put = () =>
       request(app.getHttpServer())
         .put(ROUTE)
@@ -84,9 +85,13 @@ describe('Post reactions HTTP', () => {
     ]) {
       await put().send(body).expect(400);
     }
-    await put().send({ type: 'like' }).expect(200);
-    expect(setReaction).toHaveBeenCalledTimes(1);
-    expect(setReaction).toHaveBeenCalledWith(USER, POST, 'like');
+    for (const type of POST_REACTIONS) {
+      await put().send({ type }).expect(200);
+    }
+    expect(setReaction).toHaveBeenCalledTimes(POST_REACTIONS.length);
+    for (const type of POST_REACTIONS) {
+      expect(setReaction).toHaveBeenCalledWith(USER, POST, type);
+    }
   });
 
   it('returns 404 for a hidden or missing post', async () => {
