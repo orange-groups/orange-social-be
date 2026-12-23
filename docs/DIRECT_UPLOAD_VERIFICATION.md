@@ -1,5 +1,7 @@
 # Signed browser upload verification
 
+> These results predate the retirement of Stories. Current upload purposes are listed in the [upload contract](DIRECT_UPLOAD_CONTRACT.md).
+
 QA scope: backend tests and fixture providers, frontend test harness, this document.
 No provider credentials or external upload requests are used. PostgreSQL tests create
 and drop only unique schemas on the explicitly configured local test cluster.

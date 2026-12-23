@@ -1,30 +1,74 @@
-# Feed — latest và recommendation
+# Guide triển khai Feed
 
-[Mục lục và quy ước chung](README.md)
+[Mục lục module](README.md)
 
-## Hiện trạng và contract
+## 1. Module dùng để làm gì?
 
-`GET /feed` → FeedService.getFeed(viewerId, query), yêu cầu Bearer, trả Page<PostResponseDto>. Viewer chỉ lấy token. `src/modules/feed/` có getRecommendedPage/getLatestPage, FeedCursor và RecommendationProvider interface; chưa có provider được bind hoặc endpoint gợi ý thật. Helper `utils/feed-cursor.ts` vẫn cần logic.
+Trả danh sách bài phù hợp để FE cuộn liên tục. Feed gọi PostsService kiểm tra
+quyền và lấy dữ liệu; recommendation chỉ cung cấp ứng viên/thứ tự.
+Ba nguồn dữ liệu của `/home`:
 
-## Phụ thuộc và việc phải chốt
+- Khách: `GET /public/posts`, chỉ lấy bài công khai theo thời gian.
+- Thành viên: `GET /feed` lấy bài của bạn bè theo thời gian; `GET /feed/recommended` xếp hạng theo quan hệ, tương tác và độ mới. Thứ tự được lưu theo phiên 30 phút, quyền xem được kiểm tra lại mỗi trang. Xem [G8](../FULL_FEATURE_CONTRACTS.md#g8-recommended-feed-including-feed-07).
+- `PUT /feed/hidden/:postId` ẩn một đề xuất của người dùng hiện tại; `DELETE` cùng đường dẫn để hoàn tác.
 
-PostsService phải triển khai listLatestVisible/listVisibleByIds và visibility trước. Contract nội bộ provider hiện mô tả getCandidates nhận viewerId/limit/cursor/session, trả postIds/nextCursor/hasMore/session. Cần thống nhất với người sở hữu recommendation về timeout, giới hạn, snapshot/thứ tự, dedupe xuyên trang và cursor tiến; không bịa endpoint/SDK mới.
+Giao diện tự tải tiếp khi đến gần cuối trang, giữ nút tải thủ công và dừng tự tải nếu cần thử lại. Bài vừa đăng xuất hiện ngay đầu tab Dành cho bạn; làm mới sẽ lấy thứ tự từ phiên mới của máy chủ.
 
-Latest-only là giai đoạn tạm/fallback, không gọi là hoàn thành recommendation.
+## 2. Trình tự triển khai theo API
 
-## Trình tự triển khai
+### API 1 — GET /feed
 
-1. Implement cursor validate version=1, kind=feed, viewerId, mode, session/asOf và vị trí after/sourceCursor; giới hạn kích thước, UUID/ngày hợp lệ. Cursor khác viewer/mode hoặc hỏng trả 400.
-2. Latest: chốt asOf ở trang đầu, truy vấn qua PostsService với createdAt/id keyset. Cursor giữ cùng mode/asOf cho các trang sau.
-3. Recommended: validate candidate IDs và giới hạn batch, loại trùng trong batch, gọi PostsService.listVisibleByIds để recheck quyền sau recommendation rồi giữ thứ tự nguồn.
-4. Refill có budget chốt trước, đề xuất tối đa 3 batch/request. Cursor phải tiến đúng phần đã tiêu thụ; không bỏ ứng viên hợp lệ chưa được trả. Không dùng Set một request để tuyên bố chống trùng toàn session.
-5. Provider lỗi trang đầu có thể chọn latest; lỗi giữa recommended session trả 503 để retry, không âm thầm đổi thứ tự/mode.
-6. Detect cursor không tiến, hasMore/nextCursor mâu thuẫn và loop provider; không tạo vòng refill vô hạn. Cho phép trang ít/không items nhưng nguồn còn nếu cursor vẫn tiến theo contract.
+**Input:** Bearer token và query dưới đây, không nhận userId của người khác.
 
-## Cấu hình và vận hành
+```json
+{ "limit": 10, "cursor": null }
+```
 
-Chưa có URL/token recommendation được chốt. Chỉ thêm env khi provider thật yêu cầu, không hardcode URL hoặc bind fake provider trả bài mẫu. Không fetch toàn bảng rồi sort trong RAM. Không tạo HTTP API recommendation nội bộ chỉ để hai service cùng app gọi nhau qua mạng.
+Query qua URL, bỏ cursor trang đầu; limit mặc định 10, tối đa 50.
 
-## Kiểm thử nghiệm thu
+**Output — HTTP `200 OK`:**
 
-Latest ổn định, timestamp trùng, malformed/cross-viewer cursor; provider timeout/duplicate/không tiến, refill budget và thứ tự. Bài bị xóa/đổi privacy/unfriend sau trang đầu phải được lọc lại. Test fallback trang đầu khác với lỗi giữa session và không bỏ ứng viên khi refill chạm page limit.
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "id": "<post-uuid>",
+        "author": { "id": "<author-uuid>", "username": "an", "fullName": "Nguyễn An", "avatarUrl": null },
+        "content": "Chào buổi sáng!", "privacy": "public", "reactionCount": 0, "commentCount": 0,
+        "createdAt": "2026-11-11T08:00:00.000Z", "updatedAt": "2026-11-11T08:00:00.000Z",
+        "permissions": { "canEdit": false, "canDelete": false }
+      }
+    ],
+    "nextCursor": "<opaque-cursor>", "hasMore": true
+  }
+}
+```
+
+Checklist thiết kế ban đầu (tên hàm và phương án provider có thể khác mã hiện tại):
+
+- [ ] Controller
+  - [ ] Validate query, lấy viewer từ JWT rồi gọi `getFeed()`.
+- [ ] Latest và cursor
+  - [ ] Hoàn thành PostsService.listLatestVisible/listVisibleByIds và visibility trước.
+  - [ ] Implement cursor version/kind/viewer/mode/session/asOf/after/sourceCursor, validate size/UUID/ngày; cursor hỏng/khác viewer trả 400.
+  - [ ] `getLatestPage()` chốt asOf trang đầu, keyset createdAt/id; giữ mode/asOf xuyên trang.
+- [ ] Recommendation
+  - [ ] Chốt contract provider thật về timeout/batch/session/order/cursor/dedupe; không bịa URL hoặc fake provider.
+  - [ ] `getRecommendedPage()` validate/bound candidate IDs, lọc trùng batch và recheck visibility qua PostsService.
+  - [ ] Giữ thứ tự nguồn, refill có budget (đề xuất 3 batch/request), cursor đi đúng phần đã tiêu thụ, không bỏ ứng viên chưa trả.
+  - [ ] Chặn cursor không tiến/loop/hasMore mâu thuẫn; trang ít hoặc rỗng vẫn có nextCursor nếu nguồn còn và cursor tiến hợp lệ.
+  - [ ] Lỗi trang đầu có thể chọn latest; giữa phiên ranked trả 503, không đổi mode âm thầm.
+- [ ] FE
+  - [ ] Infinite scroll theo cursor tuần tự, không gọi song song cùng trang; dedupe theo postId.
+  - [ ] Giữ danh sách khi trang sau lỗi, có retry/tải thêm; bỏ response cũ khi refresh/đổi tài khoản.
+- [ ] Kiểm thử
+  - [ ] Test latest nhiều trang/timestamp trùng, cursor khác viewer và bài đổi quyền/xóa/unfriend.
+  - [ ] Test provider timeout/duplicate/loop, refill budget/order và không bỏ bài khi chạm page limit.
+  - [ ] Test fallback trang đầu khác lỗi giữa session; dedupe một request không đủ chứng minh dedupe toàn phiên.
+
+## 3. Nghiệm thu
+
+- [ ] Cuộn nhiều trang không trùng/lộ bài sai quyền, lỗi không làm mất bài đã tải.
+- [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), nêu rõ recommendation đã có provider thật hay mới latest.

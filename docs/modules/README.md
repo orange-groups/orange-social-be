@@ -33,7 +33,6 @@ Tài liệu bàn giao để triển khai nghiệp vụ, **không phải xác nh�
 | Reactions | Thích, Yêu thích, chuyển và gỡ cảm xúc | [reactions.md](reactions.md) |
 | Chat | Trò chuyện 1–1, lịch sử, trạng thái đọc và Socket.IO | [chat.md](chat.md) |
 | Saved | Lưu riêng theo tài khoản, tìm kiếm, lọc và kiểm tra lại quyền | [G4](../FULL_FEATURE_CONTRACTS.md#g4-saved-including-save-04) |
-| Stories | Tin ảnh 24 giờ, người xem và quyền truy cập | [stories.md](stories.md) |
 
 `POST /media/upload-signature` và `POST /profile/me/avatar/complete` là hai route cũ còn trả **501**. UI dùng `/media/assets/prepare` → tải lên Cloudinary → `/media/assets/:id/complete`, rồi gắn `assetId` vào hồ sơ. Xem [bằng chứng kiểm thử](../FULL_VERIFICATION.md) để phân biệt tích hợp cục bộ với kiểm tra trên dịch vụ thật.
 

@@ -1,30 +1,111 @@
-# Comments — kế hoạch chờ chốt contract
+# Guide triển khai Comments
 
-[Mục lục và quy ước chung](README.md)
+[Mục lục module](README.md)
 
-## Hiện trạng
+## 1. Module dùng để làm gì?
 
-`src/modules/comments/` chỉ có controller/service rỗng và module registration, **chưa có REST endpoint, DTO hoặc service contract**. Phần dưới là định hướng cần duyệt, không phải API đã triển khai.
+Quản lý bình luận và trả lời bình luận trên bài được phép xem. Dùng JWT,
+PostgreSQL và PostsService để kiểm tra quyền. Hiện chưa có REST route/DTO/service
+contract. **Các API và JSON dưới đây là đề xuất chờ duyệt, không phải contract đang chạy.**
 
-Schema comments đã có postId/authorId/parentId/rootId/depth/content/reactionCount/timestamps/deletedAt; depth bị ràng buộc 0–2. Có bảng comment_mentions/comment_reactions, nhưng sự tồn tại của bảng không tự phê duyệt tính năng mention/reaction.
+## 2. Trình tự theo từng API dự kiến
 
-## Cần chốt trước khi code
+Route/method/status, giới hạn content, ordering, reply/count và semantics xóa phải
+chốt trước khi code. Schema hiện cho depth 0–2; mention/notification chưa nằm
+trong scope mặc định. Không tự triển khai chỉ vì đã có bảng.
 
-- Route/method/DTO/status cho create, list, replies, edit, delete và pagination; không mặc định các route trong FE là contract BE.
-- Giới hạn content sau trim; thứ tự list gốc/replies và có trả count/reaction người xem hay không.
-- Semantics xóa: tombstone hay ẩn cả subtree; count gồm replies hay chỉ root; quyền tác giả bài đối với comment của người khác.
-- Quan hệ parent/root và cách trình bày depth tối đa 2; có hỗ trợ mention/notification trong scope không.
+### API 1 — Tạo bình luận/trả lời (chờ chốt route/method)
 
-## Trình tự đề xuất sau duyệt
+**Input đề xuất:**
 
-1. Thêm DTO/types và controller handlers theo contract đã chốt; AuthModule/Database/PostsService dependencies phải wire rõ ràng.
-2. Trước mọi read/write, kiểm tra bài còn tồn tại/visible qua PostsService; không tạo predicate riêng lệch với Posts. Với write, thiết kế transaction/lock để quyền hoặc trạng thái parent không đổi giữa check và mutation theo mức nhất quán đã chốt.
-3. Author từ token; parent phải thuộc cùng post, còn hợp lệ, không vượt depth. rootId/depth do BE tính, không tin FE tự khai.
-4. Insert/edit/delete allowlist, ownership predicate ở DB; soft-delete theo semantics đã duyệt, không dựa vào FK cascade cho soft-delete.
-5. Nếu cập nhật posts.commentCount persisted, mutation và delta phải atomic trong cùng transaction, idempotent retry không tăng/giảm hai lần; thống nhất ownership contract với Posts.
-6. Pagination bounded, stable keyset cho từng danh sách; join/batch author summary, không lộ email/hash.
-7. Chỉ tạo notification/mentions khi contract được mở rộng rõ ràng; emit sau commit nếu có realtime sau này.
+```json
+{ "postId": "<post-uuid>", "parentId": null, "content": "Bài viết hay quá!" }
+```
 
-## Dữ liệu/cấu hình và kiểm thử
+**Output đề xuất — HTTP `201 Created`, cần duyệt:**
 
-Không cần provider/env riêng. Index/migration chỉ đề xuất sau query thật. Test ba privacy của parent post, same-post parent, depth 0–2, actor giả, sửa/xóa không phải owner, deleted parent/post, retry và pagination. DB integration cho count rollback và edit/delete/reply đồng thời. Viết unit/e2e thật khi triển khai, không phục hồi test chỉ kiểm tra defined.
+```json
+{
+  "success": true,
+  "data": {
+    "id": "<comment-uuid>", "postId": "<post-uuid>", "parentId": null,
+    "author": { "id": "<my-user-uuid>", "username": "an", "fullName": "Nguyễn An", "avatarUrl": null },
+    "content": "Bài viết hay quá!", "createdAt": "2026-11-11T08:00:00.000Z"
+  }
+}
+```
+
+- [ ] Chốt contract
+  - [ ] Xác định postId nằm ở path hay body, rule content và response cuối cùng; không mặc định JSON này đã được duyệt.
+- [ ] Controller/service
+  - [ ] Validate DTO, actor từ JWT; kiểm tra visibility qua PostsService, không viết predicate lệch Posts.
+  - [ ] Parent cùng post/còn hợp lệ, không vượt depth; rootId/depth do BE tính.
+  - [ ] Insert comment và tăng commentCount atomic theo semantics count đã chốt; retry không tăng hai lần.
+  - [ ] Thiết kế lock/recheck để delete/privacy/parent không đổi quyền sai giữa check và ghi.
+- [ ] FE và kiểm thử
+  - [ ] Giữ draft khi lỗi; test private/deleted post, parent khác post, depth và giả actor.
+  - [ ] Test DB rollback/count và reply cạnh tranh delete; notification/mention chỉ thêm sau duyệt.
+
+### API 2 — Danh sách bình luận/replies (chờ chốt route/method)
+
+**Input query đề xuất:**
+
+```json
+{ "postId": "<post-uuid>", "parentId": null, "limit": 10, "cursor": null }
+```
+
+**Output đề xuất — HTTP `200 OK`, ví dụ danh sách rỗng:**
+
+```json
+{ "success": true, "data": { "items": [], "nextCursor": null, "hasMore": false } }
+```
+
+- [ ] Controller/service
+  - [ ] Chốt root/replies order và item DTO; validate IDs/query, kiểm tra visibility trước read.
+  - [ ] Query keyset bounded theo post/parent; batch author allowlist, không lộ email/hash.
+  - [ ] Áp dụng semantics tombstone/subtree đã duyệt, không trả content cần ẩn.
+- [ ] FE và kiểm thử
+  - [ ] Test nhiều trang/timestamp trùng, parent missing/deleted và quyền đổi sau khi mở bài.
+
+### API 3 — Sửa bình luận (chờ chốt route/method)
+
+**Input đề xuất:** commentId UUID trên path và body:
+
+```json
+{ "content": "Nội dung đã chỉnh sửa." }
+```
+
+**Output đề xuất — HTTP `200 OK`:**
+
+```json
+{ "success": true, "data": { "id": "<comment-uuid>", "content": "Nội dung đã chỉnh sửa.", "updatedAt": "2026-11-11T08:05:00.000Z" } }
+```
+
+- [ ] Controller/service
+  - [ ] Chốt quyền sửa, DTO/output; actor từ JWT, validate content.
+  - [ ] Kiểm tra post visibility và ownership trong UPDATE, không thay author/post/root tùy ý.
+- [ ] FE và kiểm thử
+  - [ ] Test nonowner, deleted comment/post, edit cạnh tranh delete và render text an toàn.
+
+### API 4 — Xóa bình luận (chờ chốt route/method)
+
+**Input đề xuất:** commentId UUID trên path, không body.
+
+**Output đề xuất — HTTP `200 OK`:**
+
+```json
+{ "success": true, "data": { "id": "<comment-uuid>", "deleted": true } }
+```
+
+- [ ] Chốt semantics
+  - [ ] Tombstone hay ẩn subtree, count gồm root/replies và quyền tác giả bài với comment người khác.
+- [ ] Controller/service
+  - [ ] Kiểm tra actor/visibility và soft-delete đúng contract; không dựa FK cascade cho soft-delete.
+  - [ ] Giảm count trong cùng transaction, retry không giảm hai lần.
+- [ ] FE và kiểm thử
+  - [ ] Test owner/nonowner, retry, reply còn tồn tại và delete/edit/reply đồng thời trên DB cô lập.
+
+## 3. Nghiệm thu
+
+- [ ] Ghi contract đã duyệt vào DTO/API docs trước khi thay skeleton; không fake success/count.
+- [ ] Hoàn tất [checklist chung](README.md#checklist-hoàn-tất-mỗi-module), nêu phần còn chờ chốt.
