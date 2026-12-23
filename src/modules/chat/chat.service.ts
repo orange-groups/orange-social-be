@@ -2,7 +2,6 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,6 +11,7 @@ import { friendships, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
 import type { UserSummary } from '../../common/types/user-summary';
+import { checkWriteRate } from '../../common/utils/write-rate';
 import type { SendMessageDto, ChatMessagesQueryDto } from './chat.dto';
 type Conversation = {
   id: string;
@@ -112,10 +112,7 @@ export class ChatService {
       }
       if (!(await this.canSend(userId, receiver, tx)))
         throw new ForbiddenException('Chỉ có thể nhắn cho bạn bè.');
-      const [rate] = await tx.execute<{ total: number }>(
-        sql`select count(*)::int as total from chat_messages where sender_id=${userId}::uuid and created_at>clock_timestamp()-interval '1 minute'`,
-      );
-      if (rate.total >= 60) throw new HttpException('Gửi quá nhanh.', 429);
+      await checkWriteRate(tx, 'message', userId, dto.content);
       const [low, high] = [userId, receiver].sort();
       await tx.execute(
         sql`insert into chat_conversations(user_low,user_high) values(${low}::uuid,${high}::uuid) on conflict(user_low,user_high) do nothing`,

@@ -321,6 +321,25 @@ type Message = {
       await assertRejects(connect('forged'));
       await assertRejects(connect(tokens[A], 'https://wrong.example'));
     });
+    it('shares repeat limits between HTTP and socket sends, preserving legitimate retries', async () => {
+      const socket = await connect(tokens[A]);
+      const first = randomUUID();
+      await send(A, B, first, 'hello');
+      for (let i = 0; i < 4; i++) await send(A, B, randomUUID(), 'HELLO');
+      await send(A, B, first, 'hello');
+      const rejected = event(socket, 'exception');
+      socket.emit('chat:send', {
+        receiverId: B,
+        requestId: randomUUID(),
+        content: 'hello',
+      });
+      expect(await rejected).toMatchObject({ code: 'TOO_MANY_REQUESTS' });
+      await call('post', '/chat/messages')
+        .send({ receiverId: B, requestId: randomUUID(), content: 'hello' })
+        .expect(429);
+      expect(await db.client`SELECT id FROM chat_messages`).toHaveLength(5);
+      await send(B, A, randomUUID(), 'hello');
+    });
     it('expires connected token and rechecks revocation on each socket event', async () => {
       const signed = await instance.module.get(JwtService).signAsync(
         {
