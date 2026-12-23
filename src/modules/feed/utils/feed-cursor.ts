@@ -9,7 +9,11 @@ export function encodeFeedCursor(payload: FeedCursor): string {
   return Buffer.from(JSON.stringify(payload)).toString('base64url');
 }
 
-export function decodeFeedCursor(cursor: string, viewerId: string): FeedCursor {
+export function decodeFeedCursor(
+  cursor: string,
+  viewerId: string,
+  mode: FeedCursor['mode'] = 'friends_latest',
+): FeedCursor {
   const invalid = () => new BadRequestException('Trang bảng tin không hợp lệ.');
   if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw invalid();
 
@@ -28,7 +32,7 @@ export function decodeFeedCursor(cursor: string, viewerId: string): FeedCursor {
     !('kind' in value) ||
     value.kind !== 'feed' ||
     !('mode' in value) ||
-    value.mode !== 'friends_latest' ||
+    value.mode !== mode ||
     !('viewerId' in value) ||
     value.viewerId !== viewerId ||
     !('after' in value) ||
@@ -54,7 +58,7 @@ export function decodeFeedCursor(cursor: string, viewerId: string): FeedCursor {
   return {
     version: 1,
     kind: 'feed',
-    mode: 'friends_latest',
+    mode,
     viewerId,
     after: { id: after.id, createdAt: after.createdAt },
   };

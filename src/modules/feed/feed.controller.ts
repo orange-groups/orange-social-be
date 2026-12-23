@@ -30,6 +30,13 @@ export class FeedController {
   ) {
     return this.recommended.list(user.sub, query);
   }
+  @Get('following')
+  following(
+    @CurrentUser() user: AccessTokenPayload,
+    @Query() query: FeedQueryDto,
+  ) {
+    return this.feed.getFeed(user.sub, query, 'following_latest');
+  }
   @Put('hidden/:postId')
   hide(
     @CurrentUser() user: AccessTokenPayload,
