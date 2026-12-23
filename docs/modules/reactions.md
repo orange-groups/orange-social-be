@@ -5,7 +5,7 @@
 ## 1. Module dùng để làm gì?
 
 Đặt/gỡ cảm xúc trên nội dung được phép xem. Dùng JWT, PostgreSQL và visibility
-của Posts/Comments. Schema hiện chỉ có **like | love**, một reaction/user/target.
+của Posts/Comments. Schema hỗ trợ **love | like | haha | wow | sad | angry** (migration `0009_reaction_types.sql`), một reaction/user/target.
 Chưa có REST contract; **API/JSON dưới đây là đề xuất cần duyệt**, không phải endpoint đã tồn tại.
 
 ## 2. Trình tự theo từng API dự kiến
@@ -29,10 +29,10 @@ comment reactions cần kiểm tra quyền qua bài cha và contract riêng đã
 ```
 
 - [ ] Controller/DTO
-  - [ ] Chốt DTO/status; validate UUID và enum like/love, actor từ JWT.
+  - [ ] Chốt DTO/status; validate UUID và enum `love | like | haha | wow | sad | angry`, actor từ JWT.
 - [ ] Service/database
   - [ ] Kiểm tra target/visibility trên mọi write, transaction/lock/recheck theo yêu cầu nhất quán với delete/privacy.
-  - [ ] Upsert target+user; cùng type không đổi count, đổi like↔love giữ total.
+  - [ ] Upsert target+user; cùng type không đổi count, đổi type giữ total.
   - [ ] Chỉ tăng count khi insert thật, atomic cùng mutation; không cập nhật bằng count đọc vào RAM.
 - [ ] FE và kiểm thử
   - [ ] Đồng bộ feed/detail; optimistic nếu có phải rollback khi lỗi.

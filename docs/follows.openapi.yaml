@@ -149,7 +149,7 @@ components:
               url: {type: string}
         commentCount: {type: integer}
         reactionCount: {type: integer}
-        currentUserReaction: {type: string, nullable: true, enum: [like, love, null]}
+        currentUserReaction: {type: string, nullable: true, enum: [love, like, haha, wow, sad, angry, null]}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
         permissions:

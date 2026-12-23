@@ -1,8 +1,11 @@
 import { IsIn, ValidateIf } from 'class-validator';
-import type { PostReaction } from '../../posts/types/post.types';
+import {
+  POST_REACTIONS,
+  type PostReaction,
+} from '../../posts/types/post.types';
 
 export class SetReactionDto {
   @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
-  @IsIn(['like', 'love'])
+  @IsIn([...POST_REACTIONS])
   type?: PostReaction;
 }

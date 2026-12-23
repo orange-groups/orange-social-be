@@ -1,7 +1,15 @@
 import type { UserSummary } from '../../../common/types/user-summary';
 
 export type PostPrivacy = 'public' | 'friends' | 'only_me';
-export type PostReaction = 'like' | 'love';
+export const POST_REACTIONS = [
+  'love',
+  'like',
+  'haha',
+  'wow',
+  'sad',
+  'angry',
+] as const;
+export type PostReaction = (typeof POST_REACTIONS)[number];
 
 export interface PostAttachment {
   id: string;

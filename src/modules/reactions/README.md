@@ -1,6 +1,7 @@
 # Yêu thích bài viết
 
-`PUT /posts/:postId/reaction` (không body) đặt `love`; `DELETE` cùng URL gỡ
+`PUT /posts/:postId/reaction` nhận `{ type?: 'love' | 'like' | 'haha' | 'wow' | 'sad' | 'angry' }`
+(không body hoặc bỏ `type` đặt `love`); `DELETE` cùng URL gỡ
 cảm xúc của tài khoản trong JWT. Hai API đều trả `200` với
 `{ postId, reactionCount, currentUserReaction }`. Gọi lặp giữ nguyên trạng thái.
 
@@ -11,4 +12,5 @@ xem trả `404`. Chi tiết `GET /posts/:postId`, Bảng tin và danh sách hồ
 
 Lưu cảm xúc và cập nhật bộ đếm cùng transaction. Khi thêm cảm xúc mới,
 tác giả nhận một thông báo (tối đa một lần cho mỗi người tương tác/bài);
-không gửi thông báo tự tương tác. Không cần migration.
+không gửi thông báo tự tương tác. Cần migration `0009_reaction_types.sql` cho
+`haha`, `wow`, `sad`, `angry`.

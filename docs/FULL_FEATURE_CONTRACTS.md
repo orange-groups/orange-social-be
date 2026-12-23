@@ -43,7 +43,7 @@ These limits return HTTP 429 with `error.code=TOO_MANY_REQUESTS` and a CORS-expo
 - DELETE /posts/:postId idempotent owner soft delete -> `{id,deleted:true}`. New private use of legacy public media fails 409 until reuploaded through protected media flow.
 - POST /posts/lookup `{ids:UUID[]}` (1–50) returns currently visible posts in input order, omitting duplicates, inaccessible and missing posts.
 - POST /posts/changes `{feed:'recommended'|'friends'|'following',items:[{id:UUID,revision:integer}]}` and guest POST /public/posts/changes `{items}` recheck 1–50 cached versions. Both return HTTP 200, `Cache-Control: no-store` and `{unchanged:[{id,revision,commentCount,reactionCount,currentUserReaction}],updated:PostResponseDto[]}` inside `data`. Deduplicate by ID, use the last supplied revision and omit missing, deleted, hidden or out-of-scope posts. Guests see public posts only. The client keeps its ordering by matching IDs. See [OpenAPI](post-changes.openapi.yaml).
-- PUT /posts/:postId/reaction `{type?:"like"|"love"}` defaults to love. DELETE removes the reaction. Both return `{postId,reactionCount,currentUserReaction}`. Switching types does not increment the count or notify again.
+- PUT /posts/:postId/reaction `{type?:"love"|"like"|"haha"|"wow"|"sad"|"angry"}` defaults to love. DELETE removes the reaction. Both return `{postId,reactionCount,currentUserReaction}`. Switching types does not increment the count or notify again.
 
 ## G3 Comments
 - Existing POST /posts/:postId/comments `{requestId:UUID,content:string,replyToId?:UUID}`; replyToId root or reply, normalized to root. Return `{comment,commentCount}`. Existing requestId retry dedup; changed payload ->409.
