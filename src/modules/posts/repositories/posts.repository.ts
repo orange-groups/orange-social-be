@@ -620,6 +620,7 @@ export class PostsRepository {
     viewerId: string | null,
     ids: string[],
     scope?: SQL,
+    friendsOnly = false,
   ): Promise<PostRecord[]> {
     if (!ids.length) return [];
     const rows = await this.drizzle.db
@@ -634,6 +635,9 @@ export class PostsRepository {
       .where(
         and(
           inArray(posts.id, [...new Set(ids)].slice(0, 500)),
+          friendsOnly && viewerId
+            ? this.friendshipPredicate(viewerId)
+            : undefined,
           this.buildVisibilityPredicate(viewerId),
           scope,
         ),

@@ -123,7 +123,11 @@ describe('Friend request send, cancel and accept', () => {
         insertFriendshipPair,
       })
       .overrideProvider(NotificationsService)
-      .useValue({ createInTransaction, publishCreated })
+      .useValue({
+        createInTransaction,
+        publishCreated,
+        publishRelationshipChange: jest.fn(),
+      })
       .compile();
     app = module.createNestApplication();
     configureHttpApi(app);

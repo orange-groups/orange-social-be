@@ -214,7 +214,7 @@ export class FriendsService {
     requestId: string,
     next: 'rejected' | 'cancelled',
   ): Promise<void> {
-    await this.drizzle.db.transaction(async (tx) => {
+    const peer = await this.drizzle.db.transaction(async (tx) => {
       const actor = userId.toLowerCase();
       // Discover the pair without locking the request first. All mutations
       // acquire user locks before request locks, preventing lock-order cycles.
@@ -254,7 +254,9 @@ export class FriendsService {
       ) {
         throw new ConflictException('Lời mời không còn ở trạng thái đang chờ.');
       }
+      return next === 'rejected' ? request.senderId : request.receiverId;
     });
+    if (peer) this.notifications.publishRelationshipChange(peer);
   }
 
   async listFriends(
@@ -278,7 +280,7 @@ export class FriendsService {
     if (userId.toLowerCase() === targetId.toLowerCase()) {
       throw new BadRequestException('Không thể hủy kết bạn với chính mình.');
     }
-    await this.drizzle.db.transaction(async (tx) => {
+    const removed = await this.drizzle.db.transaction(async (tx) => {
       if (!(await this.repository.lockPair(tx, userId, targetId))) {
         throw new NotFoundException('Không tìm thấy người dùng.');
       }
@@ -295,7 +297,9 @@ export class FriendsService {
       }
       // Delete both directions even when only one legacy row remains.
       await this.repository.deleteFriendshipPair(tx, userId, targetId);
+      return relationship.status === 'friends';
     });
+    if (removed) this.notifications.publishRelationshipChange(targetId);
     return { userId: targetId, relationship: 'none' };
   }
 

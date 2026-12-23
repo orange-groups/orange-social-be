@@ -18,6 +18,7 @@ type Page = {
   items: { id: string }[];
   nextCursor: string | null;
   hasMore: boolean;
+  sessionId: string;
   mode: string;
   expiresAt: string;
 };
@@ -67,6 +68,40 @@ type Page = {
       ).expect(200);
       return (r.body as { data: Page }).data;
     }
+    it('removes ex-friends from the friends tab even for public posts', async () => {
+      const id = await post(B);
+      await db.client`INSERT INTO friendships(user_id,friend_id) VALUES (${A},${B}),(${B},${A})`;
+      const lookup = async (friendsOnly?: boolean) => {
+        const response = await call('post', '/posts/lookup')
+          .send({ ids: [id], friendsOnly })
+          .expect(200);
+        return (response.body as { data: unknown[] }).data;
+      };
+      expect(await lookup(true)).toHaveLength(1);
+      await call('delete', `/friends/${B}`).expect(200);
+      expect(await lookup(true)).toHaveLength(0);
+      expect(await lookup()).toHaveLength(1);
+    });
+    it('probes only visible new recommendations without creating sessions', async () => {
+      const first = await page();
+      const path = `/feed/recommended/${first.sessionId}/updates`;
+      await request(instance.app.getHttpServer()).get(path).expect(401);
+      await call('get', path, B).expect(409);
+      await post(A);
+      await post(B, 'only_me');
+      const hidden = await post(C);
+      await call('put', `/feed/hidden/${hidden}`).expect(200);
+      const probe = async () => {
+        const response = await call('get', path).expect(200);
+        return (response.body as { data: { hasNewPosts: boolean } }).data;
+      };
+      expect(await probe()).toEqual({ hasNewPosts: false });
+      await post(B);
+      expect(await probe()).toEqual({ hasNewPosts: true });
+      expect(await db.client`SELECT id FROM feed_rank_sessions`).toHaveLength(
+        1,
+      );
+    });
     it('cold start uses public content, stable persisted session pages survive scores/new posts and refresh makes new session', async () => {
       const ids = [await post(B), await post(C), await post(B)];
       await post(C, 'only_me');

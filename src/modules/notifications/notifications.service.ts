@@ -73,6 +73,11 @@ export class NotificationsService {
     this.gateway.relationshipsChanged(ids);
   }
 
+  // No inbox record or reason is exposed for a relationship change.
+  publishRelationshipChange(userId: string) {
+    this.gateway.notifyRelationshipChanged(userId);
+  }
+
   async listForUser(
     userId: string,
     query: ListNotificationsDto,
