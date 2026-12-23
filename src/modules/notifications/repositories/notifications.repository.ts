@@ -6,6 +6,7 @@ import { isUUID } from 'class-validator';
 import type { Page } from '../../../common/types/page';
 import type { UserSummary } from '../../../common/types/user-summary';
 import { DrizzleService } from '../../../database/drizzle.service';
+import { notBlocked } from '../../../database/not-blocked';
 import {
   notifications,
   users,
@@ -102,7 +103,8 @@ export class NotificationsRepository {
       .from(posts)
       .innerJoin(users, eq(users.id, posts.authorId))
       .where(
-        sql`${inArray(posts.id, ids)} AND ${posts.deletedAt} IS NULL AND ${posts.groupId} IS NULL AND ${users.deletedAt} IS NULL AND (${posts.authorId} = ${userId} OR ${posts.privacy} = 'public' OR (${posts.privacy} = 'friends' AND EXISTS (SELECT 1 FROM ${friendships} WHERE ${friendships.userId} = ${userId} AND ${friendships.friendId} = ${posts.authorId})))`,
+        sql`${inArray(posts.id, ids)} AND ${notBlocked(userId, posts.authorId)}
+          AND ${posts.deletedAt} IS NULL AND ${posts.groupId} IS NULL AND ${users.deletedAt} IS NULL AND (${posts.authorId} = ${userId} OR ${posts.privacy} = 'public' OR (${posts.privacy} = 'friends' AND EXISTS (SELECT 1 FROM ${friendships} WHERE ${friendships.userId} = ${userId} AND ${friendships.friendId} = ${posts.authorId})))`,
       );
     const allowed = new Set(visible.map((p) => p.id));
     return items.map((item) =>
@@ -145,6 +147,7 @@ export class NotificationsRepository {
       .where(
         and(
           eq(notifications.recipientId, userId),
+          notBlocked(userId, notifications.actorId),
           unreadOnly ? eq(notifications.isRead, false) : undefined,
           cursor
             ? sql`(${notifications.createdAt}, ${notifications.id}) < (
@@ -174,6 +177,7 @@ export class NotificationsRepository {
       .where(
         and(
           eq(notifications.recipientId, userId),
+          notBlocked(userId, notifications.actorId),
           eq(notifications.isRead, false),
         ),
       );
@@ -186,7 +190,11 @@ export class NotificationsRepository {
         .update(notifications)
         .set({ isRead: true })
         .where(
-          and(eq(notifications.id, id), eq(notifications.recipientId, userId)),
+          and(
+            eq(notifications.id, id),
+            eq(notifications.recipientId, userId),
+            notBlocked(userId, notifications.actorId),
+          ),
         )
         .returning({ id: notifications.id });
       if (!updated) return undefined;
@@ -209,6 +217,7 @@ export class NotificationsRepository {
         .where(
           and(
             eq(notifications.recipientId, userId),
+            notBlocked(userId, notifications.actorId),
             eq(notifications.isRead, false),
             sql`${notifications.createdAt} <= transaction_timestamp()`,
           ),

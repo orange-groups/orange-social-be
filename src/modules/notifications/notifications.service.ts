@@ -69,6 +69,10 @@ export class NotificationsService {
     if (result?.created) this.gateway.notifyChanged(recipientId);
   }
 
+  relationshipsChanged(ids: string[]) {
+    this.gateway.relationshipsChanged(ids);
+  }
+
   async listForUser(
     userId: string,
     query: ListNotificationsDto,
