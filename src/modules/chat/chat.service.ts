@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { friendships, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import type { CursorPaginationDto } from '../../common/dto/cursor-pagination.dto';
@@ -55,6 +56,8 @@ export class ChatService {
       .for('no key update');
     if (pair.length !== 2)
       throw new NotFoundException('Tài khoản không khả dụng.');
+    const allowed = await tx.execute(sql`select 1 where ${notBlocked(a, b)}`);
+    if (!allowed.length) throw new ForbiddenException('Không thể gửi tin.');
   }
   async canSend(
     a: string,
@@ -69,7 +72,7 @@ export class ChatService {
         friendships,
         and(eq(friendships.friendId, users.id), eq(friendships.userId, a)),
       )
-      .where(and(eq(users.id, b), isNull(users.deletedAt)));
+      .where(and(eq(users.id, b), isNull(users.deletedAt), notBlocked(a, b)));
     return rows.length > 0;
   }
   private async member(
@@ -79,7 +82,8 @@ export class ChatService {
     lock = false,
   ) {
     const rows = await tx.execute<Conversation>(
-      sql`select * from chat_conversations where id=${id}::uuid and (user_low=${userId}::uuid or user_high=${userId}::uuid) ${lock ? sql`for update` : sql``}`,
+      sql`select * from chat_conversations where id=${id}::uuid and (user_low=${userId}::uuid or user_high=${userId}::uuid)
+        and ${notBlocked(sql`user_low`, sql`user_high`)} ${lock ? sql`for update` : sql``}`,
     );
     if (!rows[0]) throw new NotFoundException('Không tìm thấy hội thoại.');
     return rows[0];
@@ -156,6 +160,7 @@ export class ChatService {
       left join chat_messages own_marker on own_marker.conversation_id=c.id and own_marker.sequence=${ownRead}
       left join chat_messages peer_marker on peer_marker.conversation_id=c.id and peer_marker.sequence=${peerRead}
       where (c.user_low=${userId}::uuid or c.user_high=${userId}::uuid) and ${inArray(sql`c.id`, ids)}
+        and ${notBlocked(sql`c.user_low`, sql`c.user_high`)}
     `);
     return new Map(
       rows.map((row) => [
@@ -184,7 +189,9 @@ export class ChatService {
   async list(userId: string, { limit, cursor }: CursorPaginationDto) {
     if (cursor) await this.member(userId, cursor);
     const rows = await this.drizzle.db.execute<Conversation>(
-      sql`select * from chat_conversations where (user_low=${userId}::uuid or user_high=${userId}::uuid) ${cursor ? sql`and (updated_at,id)<(select updated_at,id from chat_conversations where id=${cursor}::uuid)` : sql``} order by updated_at desc,id desc limit ${limit + 1}`,
+      sql`select * from chat_conversations where (user_low=${userId}::uuid or user_high=${userId}::uuid)
+        and ${notBlocked(sql`user_low`, sql`user_high`)}
+        ${cursor ? sql`and (updated_at,id)<(select updated_at,id from chat_conversations where id=${cursor}::uuid)` : sql``} order by updated_at desc,id desc limit ${limit + 1}`,
     );
     const page = rows.slice(0, limit);
     const hydrated = await this.summaries(

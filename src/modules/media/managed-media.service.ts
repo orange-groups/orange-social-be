@@ -11,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
+import { notBlocked } from '../../database/not-blocked';
 import { mediaAssets, postMedia, posts, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { CloudinaryService } from './cloudinary.service';
@@ -485,6 +486,7 @@ export class ManagedMediaService {
             where m.id=${id}::uuid and m.storage_key=${asset.storageKey}
               and p.id=${asset.parentId}::uuid and p.author_id=${asset.ownerId}::uuid
               and p.deleted_at is null and p.group_id is null
+              and ${notBlocked(userId, asset.ownerId)}
               and (p.author_id=${userId}::uuid or p.privacy='public'
                 or (p.privacy='friends' and exists(
                   select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id

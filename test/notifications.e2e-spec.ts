@@ -148,6 +148,28 @@ describe('Notifications HTTP and WebSocket', () => {
     ).toHaveLength(1);
   });
 
+  it('invalidates relationship access in the selected rooms without sending account details', async () => {
+    const owner = connect('owner');
+    const other = connect('other');
+    await Promise.all([owner.handshake, other.handshake]);
+    const event = '42["relationships:changed"]';
+    function receive(connection: ReturnType<typeof connect>) {
+      return new Promise<void>((resolve) => {
+        connection.socket.addEventListener('message', ({ data }) => {
+          if (data === '42["notifications:changed"]') resolve();
+        });
+      });
+    }
+    const received = Promise.all([receive(owner), receive(other)]);
+    service.relationshipsChanged([OWNER]);
+    service.relationshipsChanged([OWNER, OTHER]);
+    service.publishCreated(OWNER, { id: ITEM, created: true });
+    service.publishCreated(OTHER, { id: ITEM, created: true });
+    await received;
+    expect(owner.frames.filter((frame) => frame === event)).toHaveLength(2);
+    expect(other.frames.filter((frame) => frame === event)).toHaveLength(1);
+  });
+
   it('skips self notifications and supports a committed comment event', async () => {
     expect(await service.create({ ...ACTION, actorId: OWNER })).toBeNull();
     expect(create).not.toHaveBeenCalled();

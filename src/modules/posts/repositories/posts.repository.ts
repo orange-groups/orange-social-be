@@ -24,6 +24,7 @@ import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.
 import type { Page } from '../../../common/types/page';
 import { checkWriteRate } from '../../../common/utils/write-rate';
 import { DrizzleService } from '../../../database/drizzle.service';
+import { notBlocked } from '../../../database/not-blocked';
 import {
   follows,
   friendships,
@@ -90,6 +91,7 @@ export class PostsRepository {
       isNull(posts.groupId),
       isNull(posts.deletedAt),
       isNull(users.deletedAt),
+      viewerId ? notBlocked(viewerId, posts.authorId) : undefined,
       viewerId === null
         ? eq(posts.privacy, 'public')
         : or(
@@ -288,7 +290,13 @@ export class PostsRepository {
     const [author] = await this.drizzle.db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, authorId), isNull(users.deletedAt)))
+      .where(
+        and(
+          eq(users.id, authorId),
+          isNull(users.deletedAt),
+          notBlocked(viewerId, users.id),
+        ),
+      )
       .limit(1);
     if (!author) throw new NotFoundException('Không tìm thấy tác giả.');
 
@@ -691,6 +699,7 @@ export class PostsRepository {
       .where(
         and(
           audience,
+          notBlocked(viewerId, posts.authorId),
           isNull(posts.groupId),
           isNull(posts.deletedAt),
           isNull(users.deletedAt),

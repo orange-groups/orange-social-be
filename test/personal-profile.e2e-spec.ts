@@ -127,12 +127,12 @@ describe('Personal profile', () => {
       coverUrl: users.coverUrl,
       createdAt: users.createdAt,
     });
-    expect(
-      new PgDialect().sqlToQuery(readScope.mock.calls[0][0]),
-    ).toMatchObject({
-      sql: '("users"."id" = $1 and "users"."deleted_at" is null)',
-      params: [TARGET_ID],
-    });
+    const filter = new PgDialect().sqlToQuery(readScope.mock.calls[0][0]);
+    expect(filter.sql).toContain(
+      '("users"."id" = $1 and "users"."deleted_at" is null)',
+    );
+    expect(filter.sql).toContain('FROM user_blocks');
+    expect(filter.params).toEqual([TARGET_ID, USER_ID, USER_ID]);
     expect(countFriends).toHaveBeenCalledWith(TARGET_ID);
     expect(getRelationship).toHaveBeenCalledWith(USER_ID, TARGET_ID);
     expect(response.body).toEqual({
