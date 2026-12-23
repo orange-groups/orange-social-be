@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import type { ApiSuccess } from '../src/common/types/api-response';
+import type { PostChangesDto } from '../src/modules/posts/dto/post-response.dto';
 import { PostsService } from '../src/modules/posts/posts.service';
 import { createFullApp } from './support/full-app';
 import {
@@ -144,6 +146,102 @@ suite('Post interactions on isolated PostgreSQL', () => {
       .post('/posts/lookup')
       .send({ ids })
       .expect(401);
+  });
+
+  it('sends only counters for unchanged posts and full edits for the current audience', async () => {
+    const a = await posts.createPost(owner, { content: 'Unchanged' }, []);
+    const b = await posts.createPost(owner, { content: 'Original' }, []);
+    const c = await posts.createPost(owner, { content: 'Deleted' }, []);
+    const items = [a, b, c, a].map(({ id }) => ({ id, revision: 1 }));
+    await posts.updatePost(owner, b.id, {
+      content: 'Edited',
+      privacy: 'friends',
+      revision: 1,
+    });
+    await posts.deleteOwnPost(owner, c.id);
+    await call(friend, 'put', `/posts/${a.id}/reaction`)
+      .send({ type: 'like' })
+      .expect(200);
+    const changes = (response: request.Response) =>
+      (response.body as ApiSuccess<PostChangesDto>).data;
+    const check = (viewer: string, feed: string) =>
+      call(viewer, 'post', '/posts/changes')
+        .send({ items, feed })
+        .expect(200)
+        .then(changes);
+    const summary = {
+      id: a.id,
+      revision: 1,
+      reactionCount: 1,
+      commentCount: 0,
+      currentUserReaction: 'like',
+    };
+    const friends = await check(friend, 'friends');
+    expect(friends.unchanged).toEqual([summary]);
+    expect(friends.updated).toMatchObject([
+      {
+        id: b.id,
+        content: 'Edited',
+        revision: 2,
+        privacy: 'friends',
+        permissions: { canEdit: false },
+      },
+    ]);
+    const empty = { unchanged: [], updated: [] };
+    expect(await check(outsider, 'friends')).toEqual(empty);
+    expect(await check(friend, 'following')).toEqual(empty);
+    await db.client`INSERT INTO follows(follower_id,following_id) VALUES (${friend},${owner})`;
+    expect(await check(friend, 'following')).toEqual({
+      unchanged: [summary],
+      updated: [],
+    });
+    await call(friend, 'put', `/feed/hidden/${a.id}`).expect(200);
+    expect((await check(friend, 'recommended')).unchanged).toEqual([]);
+    expect((await check(owner, 'recommended')).updated).toMatchObject([
+      { id: b.id, permissions: { canEdit: true } },
+    ]);
+    const guest = () =>
+      request(app.getHttpServer())
+        .post('/public/posts/changes')
+        .send({ items })
+        .expect('Cache-Control', 'no-store')
+        .expect(200)
+        .then(changes);
+    expect(await guest()).toEqual({
+      unchanged: [{ ...summary, currentUserReaction: null }],
+      updated: [],
+    });
+    await posts.updatePost(owner, a.id, { revision: 1, privacy: 'only_me' });
+    await posts.updatePost(owner, b.id, { revision: 2, privacy: 'public' });
+    expect(await guest()).toMatchObject({
+      unchanged: [],
+      updated: [{ id: b.id, revision: 3, privacy: 'public' }],
+    });
+  });
+
+  it('validates cached post versions and never accepts a private scope from a guest', async () => {
+    const item = { id: randomUUID(), revision: 1 };
+    const valid = { feed: 'friends', items: [item] };
+    await request(app.getHttpServer())
+      .post('/posts/changes')
+      .send(valid)
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/public/posts/changes')
+      .send(valid)
+      .expect(400);
+    for (const body of [
+      { items: [item] },
+      { ...valid, feed: 'other' },
+      { ...valid, items: [] },
+      { ...valid, items: [null] },
+      { ...valid, items: [{ ...item, revision: 0 }] },
+      { ...valid, items: [{ ...item, id: 'bad' }] },
+      { ...valid, items: [{ ...item, authorId: owner }] },
+      { ...valid, items: Array(51).fill(item) },
+    ]) {
+      await call(friend, 'post', '/posts/changes').send(body).expect(400);
+    }
   });
 
   it('preserves paged replies after parent deletion, enforcing ownership and thread boundaries', async () => {

@@ -25,11 +25,28 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Checklist triển khai Orange Social
+
+- [ ] Đọc [quy tắc dự án](AGENTS.md) và [checklist thực hiện task](docs/AGENT_GUIDE.md).
+- [ ] Chọn module và làm theo [checklist triển khai từng module](docs/modules/README.md).
+- [ ] Đối chiếu [API skeleton](docs/API_SKELETON.md) và [contract API chung](project-document.md).
+- [ ] Chốt phạm vi, dependency và migration trước khi thay placeholder bằng logic thật.
+- [ ] Ghi bằng chứng kiểm thử/nghiệm thu; không đánh dấu hoàn thành chỉ vì route/DTO đã có.
+
+`PLAN.md` và `IMPLEMENTATION_PLAN.md` là checklist kế hoạch cục bộ khi có trong
+workspace; tài liệu bàn giao trong `docs/` không phụ thuộc hai file này để build/test.
+
 ## Project setup
 
 ```bash
 $ yarn install
 ```
+
+### Dữ liệu mẫu cho bảng tin
+
+`npm run seed:social -- --apply` đọc `DATABASE_URL` và `SEED_OWNER_EMAIL` từ môi trường. Chủ tài khoản phải tồn tại. Script tạo 20 hồ sơ mẫu, 60 bài công khai và các cặp bạn bè hai chiều, gồm 5 người kết bạn với chủ tài khoản. Email dùng miền `.test`, mật khẩu ngẫu nhiên không được lưu lại dưới dạng rõ. Chạy lại chỉ kiểm tra bộ dữ liệu hiện có, không đặt lại các thay đổi của người dùng. Nếu dữ liệu thiếu hoặc xung đột, giao dịch bị hủy.
+
+Mặc định chỉ cho phép chạy trên máy cục bộ. Với Neon phải có phê duyệt cho đúng database và thêm `--confirm-neon`. Script không tự đọc file `.env`.
 
 ## Compile and run the project
 
@@ -58,6 +75,40 @@ $ yarn run test:cov
 ```
 
 ## Deployment
+
+### Railway — `orange-social-be-v2`
+
+- Dùng Node.js 22, `npm run build`, `node dist/main.js` và health check `/health`.
+  Đặt `NODE_ENV=production`, `FRONTEND_URL` bằng origin HTTPS của frontend và
+  cho domain Railway trỏ đến cùng cổng với `PORT`.
+- Trong **Variables** của backend, đặt `DATABASE_URL=${{Postgres.DATABASE_URL}}`
+  và `REDIS_URL=${{Redis.REDIS_URL}}` để sử dụng mạng riêng của Railway.
+  Nếu `REDIS_URL` trống, xác minh email và khôi phục mật khẩu dùng
+  `UPSTASH_REDIS_REST_URL` và `UPSTASH_REDIS_REST_TOKEN`. Khi Redis bị lỗi,
+  backend giữ nguyên nhà cung cấp để tránh sử dụng lại mã một lần.
+- V2 dùng cặp khóa JWT riêng. PostgreSQL là bản sao một lần từ Neon.
+  Hai backend dùng chung Cloudinary và Resend; cần kiểm tra tham chiếu đến
+  media ở cả hai database trước khi chạy tác vụ dọn dẹp.
+- Cloudflare Worker `orange-social-api-v2` chuyển tiếp HTTP và WebSocket từ
+  `https://orange-api.pandad.id.vn` đến Railway. Triển khai từ thư mục backend
+  bằng `npx wrangler deploy --config deploy/cloudflare-api/wrangler.jsonc`.
+  Chỉ thay `RAILWAY_HOST` khi chuyển sang một backend đã được kiểm thử.
+
+### Health check
+
+Đặt **Health Check Path** trên Render là `/health`. `GET /health` và `HEAD /health`
+trả HTTP 200 khi backend phản hồi, không yêu cầu đăng nhập và không lưu cache.
+Endpoint chỉ kiểm tra tiến trình API, không gọi Neon hay dịch vụ bên ngoài.
+
+```bash
+curl -i http://localhost:3000/health
+```
+
+Ví dụ phản hồi `GET` ([OpenAPI](docs/health.openapi.yaml)):
+
+```json
+{"success":true,"data":{"status":"ok","timestamp":"2026-12-23T10:00:00.000Z"}}
+```
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 

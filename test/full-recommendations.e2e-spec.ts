@@ -52,9 +52,10 @@ type Page = {
       request(instance.app.getHttpServer())
         [method](path)
         .set('Authorization', `Bearer ${tokens[actor]}`);
+    let fixtureId = 0;
     async function post(actor = B, privacy = 'public') {
       const r = await call('post', '/posts', actor)
-        .send({ content: `rank fixture ${actor}`, privacy })
+        .send({ content: `rank fixture ${actor} ${++fixtureId}`, privacy })
         .expect(201);
       return (r.body as { data: { id: string } }).data.id;
     }

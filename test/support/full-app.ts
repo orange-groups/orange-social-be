@@ -81,7 +81,11 @@ export async function createFullApp(
   const app: INestApplication<App> = module.createNestApplication();
   app.use(cookieParser());
   configureHttpApi(app);
-  app.enableCors({ origin: LOCAL_CONFIG.FRONTEND_URL, credentials: true });
+  app.enableCors({
+    origin: LOCAL_CONFIG.FRONTEND_URL,
+    credentials: true,
+    exposedHeaders: ['Retry-After'],
+  });
   await app.init();
   return { app, module };
 }

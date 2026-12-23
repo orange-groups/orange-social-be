@@ -12,6 +12,7 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import type { Server, Socket } from 'socket.io';
+import { WriteRateException } from '../../common/guards/write-rate.guard';
 import { AuthSessionService } from '../auth/auth-session.service';
 import { ChatService } from './chat.service';
 import { PresenceDto, SendMessageDto, TypingDto } from './chat.dto';
@@ -132,7 +133,17 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection {
   ) {
     const userId = await this.identity(socket);
     const dto = await this.dto(SendMessageDto, input);
-    const message = await this.chat.send(userId, dto);
+    const message = await this.chat
+      .send(userId, dto)
+      .catch((error: unknown) => {
+        if (error instanceof WriteRateException) {
+          throw new WsException({
+            code: 'TOO_MANY_REQUESTS',
+            retryAfter: error.retryAfter,
+          });
+        }
+        throw error;
+      });
     this.changed([userId, dto.receiverId.toLowerCase()]);
     return message;
   }

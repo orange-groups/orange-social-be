@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { WriteRateException } from '../guards/write-rate.guard';
 import type { ApiFailure, ValidationDetail } from '../types/api-response';
 
 const STATUS_CODES: Record<number, string> = {
@@ -93,6 +94,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      if (exception instanceof WriteRateException) {
+        response.setHeader('Retry-After', String(exception.retryAfter));
+      }
       if (status >= 500) this.logger.error(`HTTP ${status}`);
       const body = exception.getResponse();
       const message =

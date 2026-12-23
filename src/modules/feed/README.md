@@ -11,4 +11,4 @@ và `cursor` (bỏ qua ở trang đầu). Trả `Page<PostResponseDto>` trong `d
   và chỉ dùng với cùng tài khoản. Dùng `nextCursor` để xem bài cũ hơn; tải lại
   trang đầu để thấy bài mới. Không gọi dịch vụ gợi ý bên ngoài.
 - `POST /posts` vẫn dùng để tạo bài từ Bảng tin. Bài tự đăng xem trong mục
-  **Bài viết của tôi**, không đưa vào phần gợi ý bạn bè. Story không đổi.
+  **Bài viết của tôi**, không đưa vào phần gợi ý bạn bè.

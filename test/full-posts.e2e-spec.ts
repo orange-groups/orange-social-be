@@ -45,9 +45,10 @@ import { ReactionsService } from '../src/modules/reactions/reactions.service';
       request(instance.app.getHttpServer())
         [method](route)
         .set('Authorization', `Bearer ${tokens[actor]}`);
+    let fixtureId = 0;
     const create = async (privacy = 'public') => {
       const response = await call('post', '/posts')
-        .send({ content: 'Original private text', privacy })
+        .send({ content: `Original private text ${++fixtureId}`, privacy })
         .expect(201);
       return (
         response.body as {

@@ -1,0 +1,160 @@
+openapi: 3.0.3
+info:
+  title: Orange Social — Following
+  version: 1.0.0
+  description: Authenticated follow operations and the public-post timeline for followed authors.
+security:
+  - bearerAuth: []
+paths:
+  /follows/{userId}:
+    parameters:
+      - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      summary: Follow an active user
+      responses:
+        '200': {$ref: '#/components/responses/Summary'}
+        '400': {description: Invalid UUID or self}
+        '401': {description: Login required}
+        '404': {description: Account unavailable}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      summary: Unfollow without removing a friendship or the reverse follow
+      responses:
+        '200': {$ref: '#/components/responses/Summary'}
+        '400': {description: Invalid UUID or self}
+        '401': {description: Login required}
+        '404': {description: Account unavailable}
+  /follows:
+    get:
+      summary: List accounts followed by the current user, newest first
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: Active users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data:
+                    allOf:
+                      - {$ref: '#/components/schemas/Page'}
+                      - type: object
+                        properties:
+                          items: {type: array, items: {$ref: '#/components/schemas/User'}}
+        '400': {description: Invalid pagination}
+        '401': {description: Login required}
+  /feed/following:
+    get:
+      summary: List public personal posts from followed users, newest first
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: Public posts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data:
+                    allOf:
+                      - {$ref: '#/components/schemas/Page'}
+                      - type: object
+                        properties:
+                          items: {type: array, items: {$ref: '#/components/schemas/Post'}}
+        '400': {description: Invalid pagination}
+        '401': {description: Login required}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 10}
+    Cursor:
+      name: cursor
+      in: query
+      description: nextCursor from the same viewer and list
+      schema: {type: string}
+  responses:
+    Summary:
+      description: Updated follow state and counts for the target profile
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, data]
+            properties:
+              success: {type: boolean, enum: [true]}
+              data: {$ref: '#/components/schemas/FollowSummary'}
+    RateLimited:
+      description: Too many attempts
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}, description: Seconds to wait}
+      content:
+        application/json:
+          example:
+            success: false
+            error: {code: TOO_MANY_REQUESTS, message: "Thao tác quá nhanh. Vui lòng thử lại sau 5 giây.", details: null}
+  schemas:
+    FollowSummary:
+      type: object
+      description: These fields also appear in profile responses. isFollowing is false for guests and self.
+      required: [isFollowing, followerCount, followingCount]
+      properties:
+        isFollowing: {type: boolean}
+        followerCount: {type: integer, minimum: 0}
+        followingCount: {type: integer, minimum: 0}
+    User:
+      type: object
+      required: [id, fullName, username, avatarUrl]
+      properties:
+        id: {type: string, format: uuid}
+        fullName: {type: string}
+        username: {type: string}
+        avatarUrl: {type: string, nullable: true}
+    Page:
+      type: object
+      required: [items, hasMore, nextCursor]
+      properties:
+        items: {type: array, items: {type: object}}
+        nextCursor: {type: string, nullable: true}
+        hasMore: {type: boolean}
+    Post:
+      type: object
+      required: [id, author, content, privacy, media, commentCount, reactionCount, currentUserReaction, createdAt, updatedAt, permissions]
+      properties:
+        id: {type: string, format: uuid}
+        author: {$ref: '#/components/schemas/User'}
+        revision: {type: integer}
+        content: {type: string, nullable: true}
+        privacy: {type: string, enum: [public]}
+        media:
+          type: array
+          items:
+            type: object
+            required: [id, type, url]
+            properties:
+              id: {type: string, format: uuid}
+              type: {type: string, enum: [image, video]}
+              url: {type: string}
+        commentCount: {type: integer}
+        reactionCount: {type: integer}
+        currentUserReaction: {type: string, nullable: true, enum: [like, love, null]}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        permissions:
+          type: object
+          required: [canEdit, canDelete]
+          properties:
+            canEdit: {type: boolean}
+            canDelete: {type: boolean}

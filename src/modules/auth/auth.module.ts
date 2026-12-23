@@ -5,6 +5,7 @@ import { DatabaseModule } from '../../database/database.module';
 import { MailModule } from '../mail/mail.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { AuthRedisService } from './auth-redis.service';
 import { AuthSessionController } from './auth-session.controller';
 import { AuthSessionService } from './auth-session.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -26,6 +27,7 @@ import { VerificationCodeRepository } from './repositories/verification-code.rep
   ],
   providers: [
     AuthService,
+    AuthRedisService,
     AuthSessionService,
     UserSessionRepository,
     JwtAuthGuard,

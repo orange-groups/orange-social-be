@@ -13,6 +13,7 @@ import {
 import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../../common/types/page';
 import type { UserSummary } from '../../../common/types/user-summary';
+import { checkWriteRate } from '../../../common/utils/write-rate';
 import { DrizzleService } from '../../../database/drizzle.service';
 import { friendRequests, friendships, users } from '../../../database/schema';
 import type { DatabaseTransaction } from '../../../database/types/transaction';
@@ -152,6 +153,7 @@ export class FriendsRepository {
     senderId: string,
     receiverId: string,
   ): Promise<FriendRequestRecord | undefined> {
+    await checkWriteRate(tx, 'invitation', senderId, receiverId);
     // The existing unique index covers only pending requests in one direction.
     // Always INSERT a fresh UUID: terminal history must never become actionable
     // again, and the notification deduplication key belongs to this lifecycle.

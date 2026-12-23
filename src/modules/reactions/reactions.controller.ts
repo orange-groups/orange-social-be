@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { WriteRateGuard } from '../../common/guards/write-rate.guard';
 import type { AccessTokenPayload } from '../auth/auth-session.service';
 import { ReactionsService } from './reactions.service';
 import { SetReactionDto } from './dto/set-reaction.dto';
@@ -19,6 +20,7 @@ export class ReactionsController {
   constructor(private readonly reactions: ReactionsService) {}
 
   @Put()
+  @UseGuards(new WriteRateGuard(60))
   set(
     @CurrentUser() user: AccessTokenPayload,
     @Param('postId', ParseUUIDPipe) postId: string,

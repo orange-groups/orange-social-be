@@ -11,6 +11,7 @@ import type {
   SentMail,
 } from '../mail/types/mail.types';
 import { PasswordRecoveryService } from './password-recovery.service';
+import { AuthRedisService } from './auth-redis.service';
 import { verifyPassword } from './password-hash';
 
 const mockRedis = { set: jest.fn(), del: jest.fn(), getdel: jest.fn() };
@@ -19,6 +20,7 @@ jest.mock('@upstash/redis', () => ({ Redis: jest.fn(() => mockRedis) }));
 
 describe('PasswordRecoveryService', () => {
   const settings: Record<string, string> = {
+    REDIS_URL: '',
     UPSTASH_REDIS_REST_URL: 'https://redis.example.invalid',
     UPSTASH_REDIS_REST_TOKEN: 'test-token',
     FRONTEND_URL: 'http://localhost:5173',
@@ -54,10 +56,12 @@ describe('PasswordRecoveryService', () => {
         update: jest.fn().mockReturnValue({ set }),
       },
     } as unknown as DrizzleService;
+    const config = new ConfigService(settings);
     service = new PasswordRecoveryService(
       database,
-      { get: (key: string) => settings[key] } as ConfigService,
+      config,
       mail,
+      new AuthRedisService(config),
     );
   });
 
@@ -118,6 +122,7 @@ describe('PasswordRecoveryService', () => {
           key === 'FRONTEND_URL' ? 'file:///tmp' : settings[key],
       } as ConfigService,
       mail,
+      new AuthRedisService(new ConfigService(settings)),
     );
     await expect(invalid.forgotPassword(user.email)).rejects.toThrow(
       ServiceUnavailableException,
@@ -130,6 +135,9 @@ describe('PasswordRecoveryService', () => {
       {} as DrizzleService,
       { get: () => undefined } as unknown as ConfigService,
       mail,
+      new AuthRedisService(
+        new ConfigService({ REDIS_URL: '', UPSTASH_REDIS_REST_URL: '' }),
+      ),
     );
     await expect(unconfigured.forgotPassword(user.email)).rejects.toThrow(
       ServiceUnavailableException,

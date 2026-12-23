@@ -10,6 +10,7 @@ import { DrizzleService } from '../src/database/drizzle.service';
 import { users } from '../src/database/schema';
 import { AuthSessionService } from '../src/modules/auth/auth-session.service';
 import { FriendsService } from '../src/modules/friends/friends.service';
+import { FollowsService } from '../src/modules/friends/follows.service';
 import type { Relationship } from '../src/modules/friends/types/friends.types';
 
 const ROUTE = '/profile/me';
@@ -26,7 +27,9 @@ const ROW = {
   dateOfBirth: new Date('2000-02-29T00:00:00.000Z'),
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
 };
+const SUMMARY = { followerCount: 2, followingCount: 4, isFollowing: false };
 const RESPONSE = {
+  ...SUMMARY,
   ...ROW,
   dateOfBirth: '2000-02-29',
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -62,6 +65,8 @@ describe('Personal profile', () => {
       .useValue({ verifyAccessToken: () => Promise.resolve({ sub: USER_ID }) })
       .overrideProvider(FriendsService)
       .useValue({ countFriends, getRelationship })
+      .overrideProvider(FollowsService)
+      .useValue({ summary: jest.fn().mockResolvedValue(SUMMARY) })
       .compile();
     app = module.createNestApplication();
     configureHttpApi(app);
@@ -133,6 +138,7 @@ describe('Personal profile', () => {
     expect(response.body).toEqual({
       success: true,
       data: {
+        ...SUMMARY,
         id: TARGET_ID,
         username: ROW.username,
         fullName: ROW.fullName,

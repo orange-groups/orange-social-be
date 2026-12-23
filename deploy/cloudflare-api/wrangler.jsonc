@@ -1,0 +1,13 @@
+{
+  "name": "orange-social-api-v2",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-27",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "orange-api.pandad.id.vn", "custom_domain": true }
+  ],
+  "vars": {
+    "RAILWAY_HOST": "orange-social-be-v2-production.up.railway.app"
+  }
+}

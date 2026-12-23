@@ -113,6 +113,32 @@ describe('App & Auth Registration (e2e)', () => {
       .expect({ success: true, data: 'Hello World!' });
   });
 
+  it('GET /health is public, uncached and independent of PostgreSQL', async () => {
+    const select = jest.spyOn(app.get(DrizzleService).db, 'select');
+    const response = await request(app.getHttpServer())
+      .get('/health')
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
+    expect(response.body).toEqual({
+      success: true,
+      data: {
+        status: 'ok',
+        timestamp: expect.stringMatching(
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+        ) as unknown,
+      },
+    });
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it('HEAD /health supports monitors that only check the HTTP status', async () => {
+    const response = await request(app.getHttpServer())
+      .head('/health')
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
+    expect(response.text).toBeUndefined();
+  });
+
   it('POST /auth/regis — registers user, returns 15m accessToken, sets 1d HttpOnly refresh_token cookie, and stores hashed refresh token', async () => {
     const response = await request(app.getHttpServer())
       .post('/auth/regis')

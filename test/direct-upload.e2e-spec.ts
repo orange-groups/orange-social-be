@@ -134,7 +134,7 @@ import * as decoder from '../src/modules/media/file-validation';
       expect(first.fields.signature).toBeTruthy();
       for (const changed of [
         { bytes: 33 },
-        { purpose: 'story' },
+        { purpose: 'cover' },
         { type: 'video' },
       ])
         await call('post', '/media/assets/prepare')
@@ -159,6 +159,7 @@ import * as decoder from '../src/modules/media/file-validation';
         { bytes: 0.1 },
         { bytes: -1 },
         { type: 'raw' },
+        { purpose: 'story' },
       ])
         await call('post', '/media/assets/prepare')
           .send(input(changed))
@@ -281,32 +282,56 @@ import * as decoder from '../src/modules/media/file-validation';
         .send({ assetIds: [pending.assetId], privacy: 'only_me' })
         .expect(409);
     });
-    it('direct post/story claims and protected reads work with empty PATH and unavailable decoder', async () => {
+    it('does not complete, cancel or serve historical story assets', async () => {
+      const id = randomUUID();
+      const parent = randomUUID();
+      const key = `orange-social/managed/${A}/${id}`;
+      const path = `/media/assets/${id}`;
+      await db.client`INSERT INTO media_assets
+        (id,owner_id,purpose,type,state,storage_key,format,bytes,digest,available_until)
+        VALUES (${id},${A},'story','image','uploading',${key},'',32,'direct:v1:story:image:32',now()+interval '1 hour')`;
+      await complete(id).expect(404);
+      await call('delete', path).expect(404);
+      await db.client`INSERT INTO stories (id,author_id,type,media_url,storage_key)
+        VALUES (${parent},${A},'image',${`${path}/content`},${key})`;
+      await db.client`UPDATE media_assets SET state='attached',format='png',parent_id=${parent} WHERE id=${id}`;
+      await complete(id).expect(404);
+      await call('get', `${path}/content`).expect(404);
+      await call('get', `${path}/content?preview=1`).expect(404);
+      await request(instance.app.getHttpServer())
+        .get(`/media/public/assets/${id}/content`)
+        .expect(404);
+      expect(cloud.calls).toHaveLength(0);
+      const media = instance.module.get(ManagedMediaService);
+      await media.cleanup();
+      expect(
+        await db.client`SELECT state FROM media_assets WHERE id=${id}`,
+      ).toMatchObject([{ state: 'attached' }]);
+      await db.client`UPDATE stories SET created_at=now()-interval '25 hours',expires_at=now()-interval '1 hour' WHERE id=${parent}`;
+      await media.cleanup();
+      expect(
+        await db.client`SELECT state FROM media_assets WHERE id=${id}`,
+      ).toMatchObject([{ state: 'queued' }]);
+      expect(
+        await db.client`SELECT id FROM stories WHERE id=${parent}`,
+      ).toHaveLength(1);
+    });
+    it('direct post claims and protected reads work with empty PATH and unavailable decoder', async () => {
       const previous = process.env.PATH;
       const decoding = jest
         .spyOn(decoder, 'decodeMedia')
         .mockRejectedValue(Error('decoder unavailable'));
       process.env.PATH = '';
       try {
-        for (const purpose of ['post', 'story']) {
-          const id = await ready(purpose);
-          await call('post', purpose === 'post' ? '/posts' : '/stories')
-            .send(
-              purpose === 'post'
-                ? { assetIds: [id], privacy: 'only_me' }
-                : { assetId: id, requestId: randomUUID(), audience: 'only_me' },
-            )
-            .expect(201);
-          const result = await call(
-            'get',
-            `/media/assets/${id}/content`,
-          ).expect(200);
-          expect(result.body).toEqual(Buffer.alloc(32, 7));
-          await call('get', `/media/assets/${id}/content`, B).expect(404);
-          await request(instance.app.getHttpServer())
-            .get(`/media/assets/${id}/content`)
-            .expect(401);
-        }
+        const id = await ready();
+        await call('post', '/posts')
+          .send({ assetIds: [id], privacy: 'only_me' })
+          .expect(201);
+        const path = `/media/assets/${id}/content`;
+        const result = await call('get', path).expect(200);
+        expect(result.body).toEqual(Buffer.alloc(32, 7));
+        await call('get', path, B).expect(404);
+        await request(instance.app.getHttpServer()).get(path).expect(401);
         expect(decoding).not.toHaveBeenCalled();
       } finally {
         process.env.PATH = previous;

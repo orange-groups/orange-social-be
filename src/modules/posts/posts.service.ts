@@ -10,9 +10,11 @@ import type { DatabaseTransaction } from '../../database/types/transaction';
 import { MediaService } from '../media/media.service';
 import type { UpdatePostDto } from './dto/update-post.dto';
 import type { CreatePostDto } from './dto/create-post.dto';
+import type { CheckFeedPostsDto } from './dto/check-posts.dto';
 import type { ListPublicPostsDto } from './dto/list-posts.dto';
 import type {
   DeletedPostResponseDto,
+  PostChangesDto,
   PostResponseDto,
 } from './dto/post-response.dto';
 import { PostsRepository } from './repositories/posts.repository';
@@ -147,6 +149,36 @@ export class PostsService {
     return (await this.repository.listVisibleByIds(viewerId, ids)).map((post) =>
       this.toPostResponse(post, viewerId),
     );
+  }
+
+  async checkFeedPosts(
+    viewerId: string | null,
+    items: CheckFeedPostsDto['items'],
+    feed?: CheckFeedPostsDto['feed'],
+  ): Promise<PostChangesDto> {
+    const known = new Map(
+      items.map(({ id, revision }) => [id.toLowerCase(), revision]),
+    );
+    const { unchanged, updated } = await this.repository.checkFeedPosts(
+      viewerId,
+      known,
+      feed,
+    );
+    return {
+      unchanged,
+      updated: updated.map((post) => this.toPostResponse(post, viewerId)),
+    };
+  }
+
+  async listFollowingFeed(
+    viewerId: string,
+    query: FriendsFeedPageInput,
+  ): Promise<FriendsFeedPage<PostResponseDto>> {
+    const page = await this.repository.listFollowingFeed(viewerId, query);
+    return {
+      items: page.items.map((post) => this.toPostResponse(post, viewerId)),
+      next: page.next,
+    };
   }
 
   async listFriendsFeed(

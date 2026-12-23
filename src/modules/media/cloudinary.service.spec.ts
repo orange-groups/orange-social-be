@@ -45,7 +45,7 @@ function createService(apiSecret = 'test-secret') {
   );
 }
 
-describe('CloudinaryService: private story images', () => {
+describe('CloudinaryService: protected post images', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('requires authenticated delivery and rejects a public upload response', async () => {
@@ -68,13 +68,13 @@ describe('CloudinaryService: private story images', () => {
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
 
-  it('signs previews on the server and returns the image bytes', async () => {
-    mockUrl.mockReturnValueOnce('https://fixture.invalid/preview');
+  it('signs delivery on the server and returns the image bytes', async () => {
+    mockUrl.mockReturnValueOnce('https://fixture.invalid/image');
     jest
       .spyOn(global, 'fetch')
       .mockResolvedValueOnce(new Response(new Uint8Array(IMAGE)));
     await expect(
-      createService().readManaged(PUBLIC_ID, 'image', 'png', true),
+      createService().readManaged(PUBLIC_ID, 'image', 'png'),
     ).resolves.toEqual(IMAGE);
     expect(mockUrl).toHaveBeenCalledWith(
       PUBLIC_ID,
@@ -82,8 +82,7 @@ describe('CloudinaryService: private story images', () => {
         type: 'authenticated',
         secure: true,
         sign_url: true,
-        width: 280,
-        height: 420,
+        format: 'png',
       }),
     );
   });

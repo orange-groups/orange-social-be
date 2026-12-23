@@ -1,7 +1,8 @@
 import type { UserSummary } from '../../../common/types/user-summary';
 import type { Relationship } from '../../friends/types/friends.types';
+import type { FollowSummary } from '../../friends/follows.service';
 
-export interface ProfileResponseDto extends UserSummary {
+export interface ProfileResponseDto extends UserSummary, FollowSummary {
   bio: string | null;
   coverUrl: string | null;
   friendCount: number;

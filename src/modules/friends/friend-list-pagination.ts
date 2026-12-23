@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { isISO8601, isUUID } from 'class-validator';
 import type { Page } from '../../common/types/page';
 
-type Scope = 'friends' | 'incoming' | 'outgoing';
+type Scope = 'friends' | 'incoming' | 'outgoing' | 'following';
 type Boundary = { sortAt: string; sortId: string };
 const CURSOR_TIME =
   /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}Z$/;
