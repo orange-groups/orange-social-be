@@ -1,4 +1,3 @@
-import { StoriesModule } from './modules/stories/stories.module';
 import { SavedModule } from './modules/saved/saved.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -36,7 +35,6 @@ import { MailModule } from './modules/mail/mail.module';
     ReactionsModule,
     FriendsModule,
     ChatModule,
-    StoriesModule,
     NotificationsModule,
     MediaModule,
   ],

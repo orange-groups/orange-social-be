@@ -240,7 +240,7 @@ suite('G1 production repository/service on isolated PostgreSQL', () => {
     const first = await invitation();
     await service.rejectRequest(B, first.id);
     await expect(invitation()).rejects.toMatchObject({ status: 409 });
-    await client`UPDATE friend_requests SET updated_at = now() - interval '24 hours' WHERE id=${first.id}`;
+    await client`UPDATE friend_requests SET created_at = now() - interval '25 hours', updated_at = now() - interval '24 hours' WHERE id=${first.id}`;
     const second = await invitation();
     expect(second.id).not.toBe(first.id);
     await service.cancelRequest(A, second.id);

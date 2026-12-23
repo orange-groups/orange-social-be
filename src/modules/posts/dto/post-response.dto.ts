@@ -24,3 +24,11 @@ export interface DeletedPostResponseDto {
   id: string;
   deleted: true;
 }
+
+export interface PostChangesDto {
+  unchanged: Pick<
+    PostResponseDto,
+    'id' | 'revision' | 'reactionCount' | 'currentUserReaction' | 'commentCount'
+  >[];
+  updated: PostResponseDto[];
+}

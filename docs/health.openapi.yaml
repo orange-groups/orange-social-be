@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: Orange Social — API health
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      summary: Check API liveness without contacting external services
+      security: []
+      responses:
+        '200':
+          description: The API is responding.
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data:
+                    type: object
+                    required: [status, timestamp]
+                    properties:
+                      status: {type: string, enum: [ok]}
+                      timestamp: {type: string, format: date-time}
+    head:
+      summary: Check API liveness without a response body
+      security: []
+      responses:
+        '200':
+          description: The API is responding.
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}

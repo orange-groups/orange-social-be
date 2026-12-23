@@ -27,11 +27,19 @@ import {
   ListPublicPostsDto,
 } from './dto/list-posts.dto';
 import { LookupPostsDto } from './dto/lookup-posts.dto';
+import { CheckFeedPostsDto, CheckPublicPostsDto } from './dto/check-posts.dto';
 import { PostsService } from './posts.service';
 
 @Controller('public/posts')
 export class PublicPostsController {
   constructor(private readonly posts: PostsService) {}
+
+  @Post('changes')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  changes(@Body() dto: CheckPublicPostsDto) {
+    return this.posts.checkFeedPosts(null, dto.items);
+  }
 
   @Get()
   @Header('Cache-Control', 'no-store')
@@ -82,6 +90,16 @@ export class PostsController {
       user.sub,
       dto.ids.map((id) => id.toLowerCase()),
     );
+  }
+
+  @Post('changes')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  changes(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body() dto: CheckFeedPostsDto,
+  ) {
+    return this.posts.checkFeedPosts(user.sub, dto.items, dto.feed);
   }
 
   @Get('me')

@@ -52,9 +52,13 @@ type Comment = {
       request(instance.app.getHttpServer())
         [method](path)
         .set('Authorization', `Bearer ${tokens[actor]}`);
+    let fixtureId = 0;
     async function post(privacy = 'public') {
       const r = await call('post', '/posts')
-        .send({ content: 'Needle confidential content', privacy })
+        .send({
+          content: `Needle confidential content ${++fixtureId}`,
+          privacy,
+        })
         .expect(201);
       return (r.body as { data: { id: string } }).data.id;
     }

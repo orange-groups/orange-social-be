@@ -15,13 +15,17 @@ import {
   isNull,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { UpdatePostDto } from '../dto/update-post.dto';
+import type { CheckFeedPostsDto } from '../dto/check-posts.dto';
 import type { CursorPaginationDto } from '../../../common/dto/cursor-pagination.dto';
 import type { Page } from '../../../common/types/page';
+import { checkWriteRate } from '../../../common/utils/write-rate';
 import { DrizzleService } from '../../../database/drizzle.service';
 import {
+  follows,
   friendships,
   postMedia,
   postReactions,
@@ -185,6 +189,7 @@ export class PostsRepository {
           return { ...existing, author, media };
         }
       }
+      await checkWriteRate(tx, 'post', authorId, content);
       const [post] = await tx
         .insert(posts)
         .values({
@@ -552,9 +557,61 @@ export class PostsRepository {
     });
   }
 
+  private feedPredicate(
+    viewerId: string | null,
+    feed?: CheckFeedPostsDto['feed'],
+  ) {
+    if (viewerId === null) return undefined;
+    if (feed === 'friends') return this.friendshipPredicate(viewerId);
+    if (feed === 'following') {
+      return and(
+        this.followingPredicate(viewerId),
+        eq(posts.privacy, 'public'),
+      );
+    }
+    return sql`NOT EXISTS (SELECT 1 FROM feed_hidden_posts h
+          WHERE h.user_id = ${viewerId}::uuid AND h.post_id = ${posts.id})`;
+  }
+
+  async checkFeedPosts(
+    viewerId: string | null,
+    known: ReadonlyMap<string, number>,
+    feed?: CheckFeedPostsDto['feed'],
+  ) {
+    const scope = this.feedPredicate(viewerId, feed);
+    const rows = await this.drizzle.db
+      .select({
+        id: posts.id,
+        revision: posts.revision,
+        reactionCount: posts.reactionCount,
+        currentUserReaction: postReactions.type,
+        commentCount: posts.commentCount,
+      })
+      .from(posts)
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .leftJoin(postReactions, this.viewerReaction(viewerId))
+      .where(
+        and(
+          inArray(posts.id, [...known.keys()]),
+          this.buildVisibilityPredicate(viewerId),
+          scope,
+        ),
+      );
+    const unchanged = rows.filter((row) => known.get(row.id) === row.revision);
+    const changed = rows.filter((row) => known.get(row.id) !== row.revision);
+    // Recheck the same audience at hydration in case privacy changed between queries.
+    const updated = await this.listVisibleByIds(
+      viewerId,
+      changed.map((row) => row.id),
+      scope,
+    );
+    return { unchanged, updated };
+  }
+
   async listVisibleByIds(
-    viewerId: string,
+    viewerId: string | null,
     ids: string[],
+    scope?: SQL,
   ): Promise<PostRecord[]> {
     if (!ids.length) return [];
     const rows = await this.drizzle.db
@@ -570,6 +627,7 @@ export class PostsRepository {
         and(
           inArray(posts.id, [...new Set(ids)].slice(0, 500)),
           this.buildVisibilityPredicate(viewerId),
+          scope,
         ),
       );
     const byId = new Map(
@@ -580,9 +638,43 @@ export class PostsRepository {
     );
   }
 
-  async listFriendsFeed(
+  listFriendsFeed(viewerId: string, query: FriendsFeedPageInput) {
+    return this.listLatestFeed(
+      viewerId,
+      query,
+      this.friendshipPredicate(viewerId),
+      inArray(posts.privacy, ['public', 'friends']),
+    );
+  }
+
+  private followingPredicate(viewerId: string) {
+    return exists(
+      this.drizzle.db
+        .select({ id: follows.followingId })
+        .from(follows)
+        .where(
+          and(
+            eq(follows.followerId, viewerId),
+            eq(follows.followingId, posts.authorId),
+          ),
+        ),
+    );
+  }
+
+  listFollowingFeed(viewerId: string, query: FriendsFeedPageInput) {
+    return this.listLatestFeed(
+      viewerId,
+      query,
+      this.followingPredicate(viewerId),
+      eq(posts.privacy, 'public'),
+    );
+  }
+
+  private async listLatestFeed(
     viewerId: string,
     { limit, after }: FriendsFeedPageInput,
+    audience: SQL,
+    privacy: SQL,
   ): Promise<FriendsFeedPage<PostRecord>> {
     const db = this.drizzle.db;
     const rows = await db
@@ -598,11 +690,11 @@ export class PostsRepository {
       .leftJoin(postReactions, this.viewerReaction(viewerId))
       .where(
         and(
-          this.friendshipPredicate(viewerId),
+          audience,
           isNull(posts.groupId),
           isNull(posts.deletedAt),
           isNull(users.deletedAt),
-          inArray(posts.privacy, ['public', 'friends']),
+          privacy,
           after
             ? sql`(${posts.createdAt}, ${posts.id}) < (${after.createdAt}::timestamptz, ${after.id}::uuid)`
             : undefined,

@@ -15,7 +15,10 @@ import { mediaAssets, postMedia, posts, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
 import { CloudinaryService } from './cloudinary.service';
 import { decodeMedia } from './file-validation';
-type Purpose = 'post' | 'story' | 'avatar' | 'cover';
+
+export const MEDIA_PURPOSES = ['post', 'avatar', 'cover'] as const;
+type Purpose = (typeof MEDIA_PURPOSES)[number];
+
 @Injectable()
 export class ManagedMediaService {
   constructor(
@@ -147,13 +150,20 @@ export class ManagedMediaService {
       ),
     };
   }
+  private ownedUpload(userId: string, id: string) {
+    return and(
+      eq(mediaAssets.id, id),
+      eq(mediaAssets.ownerId, userId),
+      inArray(mediaAssets.purpose, [...MEDIA_PURPOSES]),
+    );
+  }
   async complete(userId: string, id: string) {
     const asset = await this.drizzle.db.transaction(async (tx) => {
       await this.activeUser(tx, userId);
       const [row] = await tx
         .select()
         .from(mediaAssets)
-        .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
+        .where(this.ownedUpload(userId, id))
         .for('update');
       if (!row || !this.isDirect(row)) throw new NotFoundException();
       if (
@@ -199,7 +209,7 @@ export class ManagedMediaService {
       const [row] = await tx
         .select()
         .from(mediaAssets)
-        .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
+        .where(this.ownedUpload(userId, id))
         .for('update');
       if (
         !row ||
@@ -310,7 +320,7 @@ export class ManagedMediaService {
         reserved.row.storageKey,
         decoded.type,
         decoded.format,
-        purpose === 'post' || purpose === 'story',
+        purpose === 'post',
       );
     } catch (error) {
       await this.drizzle.db
@@ -381,7 +391,7 @@ export class ManagedMediaService {
       const [row] = await tx
         .select()
         .from(mediaAssets)
-        .where(and(eq(mediaAssets.id, id), eq(mediaAssets.ownerId, userId)))
+        .where(this.ownedUpload(userId, id))
         .for('update');
       if (!row) throw new NotFoundException();
       if (
@@ -443,7 +453,6 @@ export class ManagedMediaService {
       asset.storageKey,
       asset.type,
       asset.format,
-      false,
     );
     // The author can remove the attachment or change privacy during provider I/O.
     const current = await this.publicPostAsset(id);
@@ -451,12 +460,12 @@ export class ManagedMediaService {
     return this.mediaContent(asset, bytes);
   }
 
-  async content(userId: string, id: string, preview = false) {
+  private async visiblePostAsset(userId: string, id: string) {
     const [asset] = await this.drizzle.db
       .select()
       .from(mediaAssets)
       .where(and(eq(mediaAssets.id, id), eq(mediaAssets.state, 'attached')));
-    if (!asset || !asset.parentId || !['post', 'story'].includes(asset.purpose))
+    if (!asset?.parentId || asset.purpose !== 'post')
       throw new NotFoundException();
     const allowed = await this.drizzle.db.transaction(async (tx) => {
       const pair = await tx
@@ -471,33 +480,33 @@ export class ManagedMediaService {
         .orderBy(asc(users.id))
         .for('no key update');
       if (pair.length !== new Set([userId, asset.ownerId]).size) return false;
-      if (asset.purpose === 'post') {
-        const rows = await tx.execute(
-          sql`select 1 from posts p join post_media m on m.post_id=p.id where m.id=${id}::uuid and p.id=${asset.parentId}::uuid and p.author_id=${asset.ownerId}::uuid and p.deleted_at is null and p.group_id is null and (p.author_id=${userId}::uuid or p.privacy='public' or (p.privacy='friends' and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id))) for share of p`,
-        );
-        return rows.length > 0;
-      }
       const rows = await tx.execute(
-        sql`select 1 from stories s where s.id=${asset.parentId}::uuid and s.storage_key=${asset.storageKey} and s.author_id=${asset.ownerId}::uuid and s.deleted_at is null and s.expires_at>clock_timestamp() and (s.author_id=${userId}::uuid or (s.privacy='friends' and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=s.author_id))) for share of s`,
+        sql`select 1 from posts p join post_media m on m.post_id=p.id
+            where m.id=${id}::uuid and m.storage_key=${asset.storageKey}
+              and p.id=${asset.parentId}::uuid and p.author_id=${asset.ownerId}::uuid
+              and p.deleted_at is null and p.group_id is null
+              and (p.author_id=${userId}::uuid or p.privacy='public'
+                or (p.privacy='friends' and exists(
+                  select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id
+                )))
+            for share of p`,
       );
       return rows.length > 0;
     });
     if (!allowed) throw new NotFoundException();
+    return asset;
+  }
+
+  async content(userId: string, id: string) {
+    const asset = await this.visiblePostAsset(userId, id);
     const bytes = await this.cloud.readManaged(
       asset.storageKey,
       asset.type,
       asset.format,
-      preview && asset.purpose === 'story' && asset.type === 'image',
     );
-    // Provider I/O does not hold locks. Recheck revocation/expiry before returning bytes.
-    const valid = await this.drizzle.db.execute(
-      sql`select 1 from media_assets a where a.id=${id}::uuid and a.state='attached' and (a.owner_id=${userId}::uuid or exists(select 1 from users u where u.id=a.owner_id and u.deleted_at is null)) and (a.purpose='post' and exists(select 1 from posts p join post_media m on m.post_id=p.id where m.id=a.id and p.id=a.parent_id and p.deleted_at is null and (p.author_id=${userId}::uuid or p.privacy='public' or (p.privacy='friends' and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=p.author_id)))) or a.purpose='story' and exists(select 1 from stories s where s.id=a.parent_id and s.deleted_at is null and s.expires_at>clock_timestamp() and (s.author_id=${userId}::uuid or (s.privacy='friends' and exists(select 1 from friendships f where f.user_id=${userId}::uuid and f.friend_id=s.author_id)))))`,
-    );
-    const [viewer] = await this.drizzle.db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.id, userId), isNull(users.deletedAt)));
-    if (!viewer || !valid.length) throw new NotFoundException();
+    // Provider I/O does not hold locks. Recheck access before returning bytes.
+    const current = await this.visiblePostAsset(userId, id);
+    if (current.storageKey !== asset.storageKey) throw new NotFoundException();
     return this.mediaContent(asset, bytes);
   }
 
@@ -619,6 +628,7 @@ export class ManagedMediaService {
     });
   }
   async cleanup(limit = 20) {
+    // Historical attachments retain their existing expiry and cleanup schedule.
     await this.drizzle.db.transaction(async (tx) => {
       await tx.execute(
         sql`delete from post_media m using posts p where m.post_id=p.id and p.deleted_at is not null`,

@@ -446,7 +446,24 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
       await call('get', `/media/assets/${added}/content`).expect(200);
     });
 
-    it.each(['post', 'story', 'avatar'] as const)(
+    it('no longer registers story routes or accepts story uploads', async () => {
+      const path = `/stories/${randomUUID()}`;
+      await call('get', '/stories').expect(404);
+      await call('post', '/stories').send({}).expect(404);
+      await call('get', path).expect(404);
+      await call('delete', path).expect(404);
+      await call('get', `${path}/views`).expect(404);
+      await call('post', `${path}/views`).send({ displayed: true }).expect(404);
+      await call('post', '/media/assets')
+        .field('purpose', 'story')
+        .field('requestId', randomUUID())
+        .attach('file', IMAGE, 'image.png')
+        .expect(400);
+      expect(await db.client`SELECT id FROM media_assets`).toHaveLength(0);
+      expect(cloud.calls).toHaveLength(0);
+    });
+
+    it.each(['post', 'avatar'] as const)(
       'real %s claim holds eligible expired row against cleanup until attachment commits',
       async (purpose) => {
         const media = instance.module.get(ManagedMediaService),
@@ -482,17 +499,9 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
                 (error) =>
                   error instanceof HttpException ? error.getStatus() : 500,
               )
-            : purpose === 'story'
-              ? call('post', '/stories')
-                  .send({
-                    assetId: id,
-                    requestId: randomUUID(),
-                    audience: 'only_me',
-                  })
-                  .then((response) => response.status)
-              : call('patch', `/posts/${parent!.id}`)
-                  .send({ revision: 1, assetIds: [id] })
-                  .then((response) => response.status);
+            : call('patch', `/posts/${parent!.id}`)
+                .send({ revision: 1, assetIds: [id] })
+                .then((response) => response.status);
         try {
           await Promise.race([
             claimed,
@@ -519,7 +528,7 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
         } finally {
           release();
         }
-        expect(await attaching).toBe(purpose === 'story' ? 201 : 200);
+        expect(await attaching).toBe(200);
         const [asset] = await db.client<
           { state: string; parent_id: string | null }[]
         >`SELECT state,parent_id FROM media_assets WHERE id=${id}`;
@@ -533,11 +542,6 @@ const IMAGE = readFileSync(resolve(__dirname, 'fixtures/managed.png'));
           const [profile] =
             await db.client`SELECT avatar_url FROM users WHERE id=${A}`;
           expect(profile.avatar_url).not.toBeNull();
-        } else if (purpose === 'story') {
-          expect(
-            await db.client`SELECT id FROM stories WHERE id=${asset.parent_id}`,
-          ).toHaveLength(1);
-          await call('get', `/media/assets/${id}/content`).expect(200);
         } else {
           expect(
             await db.client`SELECT id FROM post_media WHERE id=${id}`,

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { checkWriteRate } from '../../common/utils/write-rate';
 import { DrizzleService } from '../../database/drizzle.service';
 import { comments, posts, users } from '../../database/schema';
 import type { DatabaseTransaction } from '../../database/types/transaction';
@@ -239,6 +240,7 @@ export class CommentsService {
         if (!root || root.parentId)
           throw new ConflictException('Thread không còn nhận trả lời.');
       }
+      await checkWriteRate(tx, 'comment', userId, dto.content);
       const [inserted] = await tx
         .insert(comments)
         .values({
