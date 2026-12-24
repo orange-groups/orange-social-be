@@ -1,23 +1,37 @@
 name: Deploy Backend to Railway
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: deploy-railway-production
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
-  verify-and-deploy:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 54937:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -25,14 +39,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install media validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg imagemagick
+
       - name: Build
         run: npm run build
 
       - name: Unit tests
-        run: npm test
+        run: npm test -- --runInBand
 
       - name: E2E tests
-        run: npm run test:e2e
+        env:
+          FULL_TEST_PG_URL: postgresql://postgres:ci-only@127.0.0.1:54937/postgres
+          G1_TEST_PG_URL: postgresql://postgres:ci-only@127.0.0.1:54937/postgres
+        run: npm run test:e2e -- --runInBand
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: deploy-railway-production
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
 
       - name: Deploy to Railway
         env:
@@ -42,7 +78,7 @@ jobs:
             echo "Missing RAILWAY_TOKEN secret. Add it in GitHub repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          npx --yes @railway/cli up \
+          npx --yes @railway/cli@5.91.2 up \
             --service orange-social-be-v2 \
             --environment production \
             --project 86a4bed8-6280-44c3-853e-f5358c658efa \
