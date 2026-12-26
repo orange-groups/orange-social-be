@@ -74,6 +74,23 @@ $ yarn run test:e2e
 $ yarn run test:cov
 ```
 
+Một nửa bộ e2e (các suite dùng cơ sở dữ liệu cô lập) chỉ chạy khi có
+PostgreSQL tạm trên `127.0.0.1:54937`; nếu thiếu, chúng **bị bỏ qua chứ không
+báo lỗi**. Chạy đầy đủ 28 suite / 270 test:
+
+```bash
+initdb -D /tmp/orange-pg/data -U postgres --auth=trust -E UTF8
+pg_ctl -D /tmp/orange-pg/data -l /tmp/orange-pg/pg.log \
+  -o "-p 54937 -k /tmp/orange-pg -c listen_addresses=127.0.0.1" start
+
+FULL_TEST_PG_URL=postgres://postgres@127.0.0.1:54937/postgres \
+G1_TEST_PG_URL=postgres://postgres@127.0.0.1:54937/postgres \
+  npm run test:e2e
+```
+
+Workflow `deploy-railway.yml` dựng sẵn service PostgreSQL này và **fail nếu còn
+bất kỳ test nào bị bỏ qua**.
+
 ## Migrations
 
 `npm run migrate` tự quét thư mục `migrations/`, áp dụng theo thứ tự tên tệp và

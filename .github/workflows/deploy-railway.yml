@@ -12,6 +12,21 @@ concurrency:
 jobs:
   verify-and-deploy:
     runs-on: ubuntu-latest
+    # The isolated-database e2e suites only run when a throwaway PostgreSQL is
+    # reachable on 127.0.0.1:54937; without it they silently skip.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 54937:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,14 +40,35 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npx eslint "{src,apps,libs,test}/**/*.ts" --max-warnings 0
+
+      - name: Typecheck (source and tests)
+        run: npx tsc -p tsconfig.json --noEmit
+
       - name: Build
         run: npm run build
 
       - name: Unit tests
         run: npm test
 
-      - name: E2E tests
-        run: npm run test:e2e
+      # Runs the suite once and fails if any test was skipped, so a missing
+      # database can never be reported as a green build again.
+      - name: E2E tests (no suite may skip)
+        env:
+          FULL_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:54937/postgres
+          G1_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:54937/postgres
+        run: |
+          npm run test:e2e -- --json --outputFile=e2e-report.json
+          node -e "
+            const r = require('./e2e-report.json');
+            const skipped = r.numPendingTests + r.numTodoTests;
+            console.log('passed=' + r.numPassedTests, 'skipped=' + skipped);
+            if (skipped > 0) {
+              console.error('Some e2e tests were skipped; the test database is probably unreachable.');
+              process.exit(1);
+            }
+          "
 
       - name: Deploy to Railway
         env:
