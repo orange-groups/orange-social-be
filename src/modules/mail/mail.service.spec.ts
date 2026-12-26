@@ -26,11 +26,12 @@ describe('Resend mail adapter', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('sends the verification code only in the email body and preserves leading zeros', async () => {
+  it('sends the verification link in HTML and plain text only', async () => {
     fetchMock.mockResolvedValue(Response.json({ id: 'message-2' }));
-    await createService().sendVerificationCode({
+    await createService().sendVerificationLink({
       to: INPUT.to,
-      code: '012345',
+      verificationUrl:
+        'https://frontend.example.test/verify-email/confirm#token=sample',
       requestId: INPUT.requestId,
       expiresInMinutes: 10,
     });
@@ -42,7 +43,10 @@ describe('Resend mail adapter', () => {
     expect(JSON.parse(request.body)).toMatchObject({
       to: INPUT.to,
       subject: 'Orange Social - Xác minh địa chỉ email',
-      text: expect.stringMatching(/012345.*10 phút/s) as unknown,
+      text: expect.stringMatching(/#token=sample.*10 phút/s) as unknown,
+      html: expect.stringMatching(
+        /#token=sample".*Xác minh email.*10 phút/s,
+      ) as unknown,
     });
   });
 

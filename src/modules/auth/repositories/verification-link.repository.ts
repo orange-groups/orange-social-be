@@ -4,7 +4,6 @@ import { AuthRedisService } from '../auth-redis.service';
 export const VERIFICATION_MINUTES = 10;
 export const RESEND_SECONDS = 60;
 const MAX_SENDS_PER_HOUR = 5;
-const MAX_ATTEMPTS = 5;
 
 // Serialize concurrent requests across instances, including requests from other tabs.
 const RESERVE = `
@@ -18,30 +17,21 @@ const RESERVE = `
   return 0
 `;
 
-// A delayed provider response must not overwrite a newer code.
+// A delayed provider response must not overwrite a newer link.
 const ACTIVATE = `
   if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-  redis.call('HSET', KEYS[2], 'digest', ARGV[2], 'remaining', ARGV[3])
-  redis.call('EXPIRE', KEYS[2], ARGV[4])
+  redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
   return 1
 `;
 
-// Only one concurrent confirmation can consume the code. Failed attempts never extend expiry.
+// Invalid submissions must not revoke another user's valid link.
 const CONSUME = `
-  local digest = redis.call('HGET', KEYS[1], 'digest')
-  if not digest then return 0 end
-  if digest == ARGV[1] then
-    redis.call('DEL', KEYS[1])
-    return 1
-  end
-  if redis.call('HINCRBY', KEYS[1], 'remaining', -1) <= 0 then
-    redis.call('DEL', KEYS[1])
-  end
-  return 0
+  if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+  return redis.call('DEL', KEYS[1])
 `;
 
 @Injectable()
-export class VerificationCodeRepository {
+export class VerificationLinkRepository {
   constructor(private readonly redisService: AuthRedisService) {}
 
   private async run(
@@ -78,14 +68,14 @@ export class VerificationCodeRepository {
     const saved = await this.run(
       id,
       ACTIVATE,
-      ['cooldown', 'code'],
-      [requestId, digest, MAX_ATTEMPTS, VERIFICATION_MINUTES * 60],
+      ['cooldown', 'link'],
+      [requestId, digest, VERIFICATION_MINUTES * 60],
     );
     if (saved !== 1)
-      throw new ServiceUnavailableException('Vui lòng yêu cầu mã mới.');
+      throw new ServiceUnavailableException('Vui lòng yêu cầu liên kết mới.');
   }
 
   async consume(id: string, digest: string) {
-    return (await this.run(id, CONSUME, ['code'], [digest])) === 1;
+    return (await this.run(id, CONSUME, ['link'], [digest])) === 1;
   }
 }

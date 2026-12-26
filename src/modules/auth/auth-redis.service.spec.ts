@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { AuthRedisService } from './auth-redis.service';
-import { VerificationCodeRepository } from './repositories/verification-code.repository';
+import { VerificationLinkRepository } from './repositories/verification-link.repository';
 
 const mockConnection = {
   status: 'ready',
@@ -36,7 +36,7 @@ describe('AuthRedisService', () => {
   });
 
   it('passes the key count and ordered script arguments for verification', async () => {
-    const codes = new VerificationCodeRepository(service);
+    const codes = new VerificationLinkRepository(service);
     mockConnection.eval.mockResolvedValueOnce(0);
     await expect(codes.reserve('user', 'request')).resolves.toBe(0);
     expect(mockConnection.eval).toHaveBeenCalledWith(

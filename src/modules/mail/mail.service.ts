@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { passwordResetHtml } from './password-reset.template';
+import { actionEmailHtml } from './action-email.template';
 import type {
   PasswordResetMailInput,
   SentMail,
@@ -30,16 +30,21 @@ export class MailService {
       to: input.to,
       subject: 'Orange Social - Đặt lại mật khẩu',
       text: `Đặt lại mật khẩu Orange Social\n\nMở liên kết sau để tạo mật khẩu mới:\n${input.resetUrl}\n\nLiên kết chỉ dùng được một lần và hết hạn sau 15 phút. Đừng chia sẻ liên kết này với bất kỳ ai.\n\nNếu bạn không gửi yêu cầu này, hãy bỏ qua email. Mật khẩu của bạn vẫn giữ nguyên.`,
-      html: passwordResetHtml(input.resetUrl),
+      html: actionEmailHtml(input.resetUrl, 'reset', 15),
       idempotencyKey: `password-reset/${input.requestId}`,
     });
   }
 
-  sendVerificationCode(input: VerificationMailInput): Promise<SentMail> {
+  sendVerificationLink(input: VerificationMailInput): Promise<SentMail> {
     return this.sendTransactionalEmail({
       to: input.to,
       subject: 'Orange Social - Xác minh địa chỉ email',
-      text: `Mã xác minh email của bạn là:\n\n${input.code}\n\nMã dùng một lần và có hiệu lực trong ${input.expiresInMinutes} phút. Chỉ nhập mã trên Orange Social. Không chia sẻ mã với bất kỳ ai.\n\nNếu bạn không gửi yêu cầu này, hãy bỏ qua email.`,
+      text: `Xác minh email Orange Social\n\nMở liên kết sau và nhấn Xác minh email:\n${input.verificationUrl}\n\nLiên kết chỉ dùng được một lần và hết hạn sau ${input.expiresInMinutes} phút. Không chia sẻ liên kết này. Nếu bạn không tạo tài khoản, hãy bỏ qua email.`,
+      html: actionEmailHtml(
+        input.verificationUrl,
+        'verify',
+        input.expiresInMinutes,
+      ),
       idempotencyKey: `verify-email/${input.requestId}`,
     });
   }
