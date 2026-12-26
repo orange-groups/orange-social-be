@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { passwordResetHtml } from './password-reset.template';
 import type {
   PasswordResetMailInput,
   SentMail,
@@ -28,7 +29,8 @@ export class MailService {
     return this.sendTransactionalEmail({
       to: input.to,
       subject: 'Orange Social - Đặt lại mật khẩu',
-      text: `Bạn đã yêu cầu đặt lại mật khẩu.\n\nTruy cập liên kết: ${input.resetUrl}\n\nLiên kết hết hạn sau 15 phút. Nếu bạn không gửi yêu cầu này, hãy bỏ qua email.`,
+      text: `Đặt lại mật khẩu Orange Social\n\nMở liên kết sau để tạo mật khẩu mới:\n${input.resetUrl}\n\nLiên kết chỉ dùng được một lần và hết hạn sau 15 phút. Đừng chia sẻ liên kết này với bất kỳ ai.\n\nNếu bạn không gửi yêu cầu này, hãy bỏ qua email. Mật khẩu của bạn vẫn giữ nguyên.`,
+      html: passwordResetHtml(input.resetUrl),
       idempotencyKey: `password-reset/${input.requestId}`,
     });
   }
