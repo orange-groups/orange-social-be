@@ -26,11 +26,12 @@ describe('Resend mail adapter', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('sends the verification code only in the email body and preserves leading zeros', async () => {
+  it('sends the verification link in HTML and plain text only', async () => {
     fetchMock.mockResolvedValue(Response.json({ id: 'message-2' }));
-    await createService().sendVerificationCode({
+    await createService().sendVerificationLink({
       to: INPUT.to,
-      code: '012345',
+      verificationUrl:
+        'https://frontend.example.test/verify-email/confirm#token=sample',
       requestId: INPUT.requestId,
       expiresInMinutes: 10,
     });
@@ -42,11 +43,14 @@ describe('Resend mail adapter', () => {
     expect(JSON.parse(request.body)).toMatchObject({
       to: INPUT.to,
       subject: 'Orange Social - Xác minh địa chỉ email',
-      text: expect.stringMatching(/012345.*10 phút/s) as unknown,
+      text: expect.stringMatching(/#token=sample.*10 phút/s) as unknown,
+      html: expect.stringMatching(
+        /#token=sample".*Xác minh email.*10 phút/s,
+      ) as unknown,
     });
   });
 
-  it('sends plain text with a bounded request and stable idempotency key', async () => {
+  it('sends the same reset link in HTML and text with a stable idempotency key', async () => {
     fetchMock.mockResolvedValue(Response.json({ id: 'message-1' }));
     await expect(createService().sendPasswordReset(INPUT)).resolves.toEqual({
       providerMessageId: 'message-1',
@@ -64,8 +68,29 @@ describe('Resend mail adapter', () => {
     if (typeof request?.body !== 'string')
       throw new Error('Missing email body');
     const body: unknown = JSON.parse(request.body);
-    expect(body).toMatchObject({ from: FROM, to: INPUT.to });
-    expect(request.body).toContain(INPUT.resetUrl);
+    expect(body).toMatchObject({
+      from: FROM,
+      to: INPUT.to,
+      subject: 'Orange Social - Đặt lại mật khẩu',
+      text: expect.stringContaining(INPUT.resetUrl) as unknown,
+      html: expect.stringContaining(`href="${INPUT.resetUrl}"`) as unknown,
+    });
+  });
+
+  it('escapes HTML in the button and the copyable fallback link', async () => {
+    fetchMock.mockResolvedValue(Response.json({ id: 'message-3' }));
+    await createService().sendPasswordReset({
+      ...INPUT,
+      resetUrl: `${INPUT.resetUrl}&note="<img>"`,
+    });
+    const request = fetchMock.mock.calls[0][1];
+    if (typeof request?.body !== 'string') throw new Error('Missing body');
+    const { html } = JSON.parse(request.body) as { html: string };
+    const link = `${INPUT.resetUrl}&amp;note=&quot;&lt;img&gt;&quot;`;
+    expect(html.split(`href="${link}"`)).toHaveLength(3);
+    expect(html).toContain(`>${link}</a>`);
+    expect(html).toContain('15 phút');
+    expect(html).not.toContain('<img>');
   });
 
   it('fails gracefully without making a request when configuration is absent', async () => {
