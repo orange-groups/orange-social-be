@@ -3,11 +3,15 @@ name: Deploy Backend to Railway
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-railway-production
-  cancel-in-progress: false
+  # Production deploys stay serialised on their own group; pull request runs are
+  # per-branch and superseded by the next push to the same branch.
+  group: deploy-railway-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify-and-deploy:
@@ -70,7 +74,10 @@ jobs:
             }
           "
 
+      # Only a push to main (or a manual run on main) may reach production; a
+      # pull request run stops after the verification steps above.
       - name: Deploy to Railway
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
