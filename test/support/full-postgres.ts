@@ -79,7 +79,9 @@ export async function createFullDatabase() {
     db: drizzle(client, { schema }),
   } as unknown as DrizzleService;
 
-  async function race<T>(lockSql: string, operations: (() => Promise<T>)[]) {
+  // Competing operations in a race rarely return the same shape, so the
+  // results are settled as `unknown`; callers narrow on `status` first.
+  async function race(lockSql: string, operations: (() => Promise<unknown>)[]) {
     let release: () => void = () => undefined;
     let ready: () => void = () => undefined;
     const locked = new Promise<void>((done) => {

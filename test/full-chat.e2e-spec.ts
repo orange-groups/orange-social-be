@@ -65,7 +65,7 @@ type Message = {
     async function send(
       actor = A,
       receiverId = B,
-      requestId = randomUUID(),
+      requestId: string = randomUUID(),
       content = 'hello from sender',
     ) {
       const r = await call('post', '/chat/messages', actor)

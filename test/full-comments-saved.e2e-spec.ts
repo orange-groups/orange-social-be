@@ -276,7 +276,7 @@ type Comment = {
       });
     });
     it('searches all saved rows server-side and cannot page into another owner list', async () => {
-      const ids = [];
+      const ids: string[] = [];
       for (let i = 0; i < 3; i++) {
         const id = await post();
         ids.push(id);
