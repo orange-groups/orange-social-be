@@ -18,6 +18,7 @@ lerna-debug.log*
 # Tests
 /coverage
 /.nyc_output
+/e2e-report.json
 
 # IDEs and editors
 /.idea

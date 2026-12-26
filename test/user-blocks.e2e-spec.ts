@@ -280,7 +280,7 @@ suite('Account blocking on isolated PostgreSQL', () => {
   });
 
   it('serializes blocks with an incoming follow and friend request', async () => {
-    const result = await db.race<unknown>(
+    const result = await db.race(
       'SELECT id FROM users ORDER BY id FOR NO KEY UPDATE',
       [
         () => instance.module.get(BlocksService).set(A, B, true),

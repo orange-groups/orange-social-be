@@ -3,15 +3,34 @@ name: Deploy Backend to Railway
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-railway-production
-  cancel-in-progress: false
+  # Production deploys stay serialised on their own group; pull request runs are
+  # per-branch and superseded by the next push to the same branch.
+  group: deploy-railway-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify-and-deploy:
     runs-on: ubuntu-latest
+    # The isolated-database e2e suites only run when a throwaway PostgreSQL is
+    # reachable on 127.0.0.1:54937; without it they silently skip.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 54937:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,8 +41,27 @@ jobs:
           node-version: 22
           cache: npm
 
+      # src/modules/media/file-validation.ts shells out to these binaries to
+      # decode uploads; they are system packages, not npm dependencies, so a
+      # runner without them answers every upload with 503.
+      - name: Install media decoding tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick ffmpeg
+          # Ubuntu ships ImageMagick 6, which has no `magick` entry point; the
+          # application calls `magick`, renamed from `convert` in ImageMagick 7.
+          command -v magick || sudo ln -s "$(command -v convert)" /usr/local/bin/magick
+          identify -version | head -1
+          ffprobe -version | head -1
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Lint
+        run: npx eslint "{src,apps,libs,test}/**/*.ts" --max-warnings 0
+
+      - name: Typecheck (source and tests)
+        run: npx tsc -p tsconfig.json --noEmit
 
       - name: Build
         run: npm run build
@@ -31,10 +69,28 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: E2E tests
-        run: npm run test:e2e
+      # Runs the suite once and fails if any test was skipped, so a missing
+      # database can never be reported as a green build again.
+      - name: E2E tests (no suite may skip)
+        env:
+          FULL_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:54937/postgres
+          G1_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:54937/postgres
+        run: |
+          npm run test:e2e -- --json --outputFile=e2e-report.json
+          node -e "
+            const r = require('./e2e-report.json');
+            const skipped = r.numPendingTests + r.numTodoTests;
+            console.log('passed=' + r.numPassedTests, 'skipped=' + skipped);
+            if (skipped > 0) {
+              console.error('Some e2e tests were skipped; the test database is probably unreachable.');
+              process.exit(1);
+            }
+          "
 
+      # Only a push to main (or a manual run on main) may reach production; a
+      # pull request run stops after the verification steps above.
       - name: Deploy to Railway
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |

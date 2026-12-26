@@ -1,11 +1,7 @@
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
-// Reuse installed frontend client; no dependency or lockfile mutation.
-import {
-  io,
-  type Socket,
-} from '../../orange-social-ui/node_modules/socket.io-client';
+import { io, type Socket } from 'socket.io-client';
 import {
   createFullDatabase,
   FULL_PG_ENABLED,
@@ -65,7 +61,7 @@ type Message = {
     async function send(
       actor = A,
       receiverId = B,
-      requestId = randomUUID(),
+      requestId: string = randomUUID(),
       content = 'hello from sender',
     ) {
       const r = await call('post', '/chat/messages', actor)
