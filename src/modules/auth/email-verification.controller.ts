@@ -13,11 +13,11 @@ import { VerifyEmailDto } from './dto/verify-email.dto';
 import { EmailVerificationService } from './email-verification.service';
 
 @Controller('auth/verify-email')
-@UseGuards(JwtAuthGuard)
 export class EmailVerificationController {
   constructor(private readonly verification: EmailVerificationService) {}
 
   @Post('request')
+  @UseGuards(JwtAuthGuard)
   @HttpCode(200)
   request(@CurrentUser() actor: AccessTokenPayload, @Body() body: unknown) {
     if (
@@ -33,10 +33,7 @@ export class EmailVerificationController {
 
   @Post()
   @HttpCode(200)
-  confirm(
-    @CurrentUser() actor: AccessTokenPayload,
-    @Body() dto: VerifyEmailDto,
-  ) {
-    return this.verification.confirm(actor, dto.code);
+  confirm(@Body() dto: VerifyEmailDto) {
+    return this.verification.confirm(dto.token);
   }
 }
