@@ -74,6 +74,14 @@ $ yarn run test:e2e
 $ yarn run test:cov
 ```
 
+## Migrations
+
+`npm run migrate` tự quét thư mục `migrations/`, áp dụng theo thứ tự tên tệp và
+ghi lại vào bảng `schema_migrations`. Thêm tệp `.sql` mới là đủ — không cần sửa
+script. Lần chạy đầu trên một cơ sở dữ liệu đã migrate bằng tay, script dò các
+đối tượng mốc (`BASELINE_SENTINELS`) để nhận diện `0001`–`0009` đã áp dụng và
+không chạy lại.
+
 ## Deployment
 
 ### Railway — `orange-social-be-v2`
