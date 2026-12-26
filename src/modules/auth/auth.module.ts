@@ -15,7 +15,7 @@ import { PasswordRecoveryController } from './password-recovery.controller';
 import { PasswordRecoveryService } from './password-recovery.service';
 import { EmailVerificationController } from './email-verification.controller';
 import { EmailVerificationService } from './email-verification.service';
-import { VerificationCodeRepository } from './repositories/verification-code.repository';
+import { VerificationLinkRepository } from './repositories/verification-link.repository';
 
 @Module({
   imports: [ConfigModule, DatabaseModule, JwtModule.register({}), MailModule],
@@ -34,7 +34,7 @@ import { VerificationCodeRepository } from './repositories/verification-code.rep
     TrustedOriginGuard,
     PasswordRecoveryService,
     EmailVerificationService,
-    VerificationCodeRepository,
+    VerificationLinkRepository,
   ],
   // Other modules: import AuthModule, then @UseGuards(JwtAuthGuard)
   exports: [AuthService, AuthSessionService, JwtAuthGuard],

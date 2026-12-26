@@ -6,7 +6,7 @@ export interface PasswordResetMailInput {
 
 export interface VerificationMailInput {
   to: string;
-  code: string;
+  verificationUrl: string;
   expiresInMinutes: number;
   requestId: string;
 }
