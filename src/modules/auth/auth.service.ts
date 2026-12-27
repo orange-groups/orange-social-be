@@ -6,10 +6,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { createHash, randomBytes } from 'crypto';
-import { eq, sql } from 'drizzle-orm';
+import { createHash, randomBytes, randomUUID } from 'crypto';
+import { sql } from 'drizzle-orm';
 import { DrizzleService } from '../../database/drizzle.service';
-import { users } from '../../database/schema';
+import { authSessions, users } from '../../database/schema';
 import { AuthUserDto, RegisterDto } from './dto/register.dto';
 import { hashPassword } from './password-hash';
 
@@ -65,22 +65,24 @@ export class AuthService {
       throw new InternalServerErrorException('Failed to create user account');
     }
 
+    const sid = randomUUID();
     const { accessToken, refreshToken } = await this.issueTokens(
       createdUser.id,
       createdUser.email,
       createdUser.username,
       createdUser.tokenVersion,
+      sid,
     );
 
     const refreshTokenHash = await this.hashRefreshToken(refreshToken);
 
-    await this.drizzle.db
-      .update(users)
-      .set({
-        refreshTokenHash,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, createdUser.id));
+    await this.drizzle.db.insert(authSessions).values({
+      id: sid,
+      userId: createdUser.id,
+      tokenVersion: createdUser.tokenVersion,
+      refreshTokenHash,
+      expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_MS),
+    });
 
     return {
       accessToken,
@@ -107,6 +109,7 @@ export class AuthService {
     email: string,
     username: string,
     tokenVersion: number,
+    sid?: string,
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const accessSecret =
       this.configService.get<string>('JWT_ACCESS_SECRET') ??
@@ -121,6 +124,7 @@ export class AuthService {
           sub: userId,
           email,
           username,
+          sid,
           tokenVersion,
         },
         {
@@ -133,6 +137,8 @@ export class AuthService {
           sub: userId,
           tokenVersion,
           type: 'refresh',
+          sid,
+          jti: randomUUID(),
         },
         {
           secret: refreshSecret,

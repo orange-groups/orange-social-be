@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { DrizzleService } from '../../../database/drizzle.service';
-import { users } from '../../../database/schema';
+import { authSessions, users } from '../../../database/schema';
 
 const sessionUserColumns = {
   id: users.id,
@@ -58,11 +58,79 @@ export class UserSessionRepository {
     return user;
   }
 
-  async setRefreshTokenHash(id: string, hash: string | null): Promise<void> {
-    await this.drizzle.db
-      .update(users)
-      .set({ refreshTokenHash: hash, updatedAt: new Date() })
-      .where(eq(users.id, id));
+  async findSession(userId: string, sid: string, version: number) {
+    const [row] = await this.drizzle.db
+      .select()
+      .from(authSessions)
+      .where(
+        and(
+          eq(authSessions.userId, userId),
+          eq(authSessions.id, sid),
+          eq(authSessions.tokenVersion, version),
+          gt(authSessions.expiresAt, sql`now()`),
+        ),
+      );
+    return row;
+  }
+
+  async saveSession(
+    row: typeof authSessions.$inferInsert,
+    previous?: string,
+    legacy = false,
+  ) {
+    return this.drizzle.db.transaction(async (tx) => {
+      const [owner] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          and(
+            eq(users.id, row.userId),
+            eq(users.tokenVersion, row.tokenVersion),
+            isNull(users.deletedAt),
+          ),
+        )
+        .for('update');
+      if (!owner) return false;
+      if (previous && !legacy) {
+        const rotated = await tx
+          .update(authSessions)
+          .set({
+            refreshTokenHash: row.refreshTokenHash,
+            expiresAt: row.expiresAt,
+          })
+          .where(
+            and(
+              eq(authSessions.id, row.id),
+              eq(authSessions.userId, row.userId),
+              eq(authSessions.tokenVersion, row.tokenVersion),
+              eq(authSessions.refreshTokenHash, previous),
+              gt(authSessions.expiresAt, sql`now()`),
+            ),
+          )
+          .returning({ id: authSessions.id });
+        return rotated.length === 1;
+      }
+      if (legacy && previous) {
+        const consumed = await tx
+          .update(users)
+          .set({ refreshTokenHash: null })
+          .where(
+            and(eq(users.id, row.userId), eq(users.refreshTokenHash, previous)),
+          )
+          .returning({ id: users.id });
+        if (!consumed.length) return false;
+      }
+      await tx
+        .delete(authSessions)
+        .where(
+          and(
+            eq(authSessions.userId, row.userId),
+            sql`(${authSessions.expiresAt} <= now() OR ${authSessions.tokenVersion} <> ${row.tokenVersion})`,
+          ),
+        );
+      await tx.insert(authSessions).values(row);
+      return true;
+    });
   }
 
   async verifyEmail(id: string, email: string, tokenVersion: number) {
@@ -106,20 +174,22 @@ export class UserSessionRepository {
     return updated.length > 0;
   }
 
-  /**
-   * Replaces the stored hash only if it is still `expectedHash`, so two requests
-   * using the same refresh token cannot both rotate it. Returns false if it lost.
-   */
-  async rotateRefreshTokenHash(
-    id: string,
-    expectedHash: string,
-    nextHash: string,
-  ): Promise<boolean> {
-    const updated = await this.drizzle.db
-      .update(users)
-      .set({ refreshTokenHash: nextHash, updatedAt: new Date() })
-      .where(and(eq(users.id, id), eq(users.refreshTokenHash, expectedHash)))
-      .returning({ id: users.id });
-    return updated.length > 0;
+  async revokeSession(id: string, sid: string | undefined, hash: string) {
+    if (sid) {
+      await this.drizzle.db
+        .delete(authSessions)
+        .where(
+          and(
+            eq(authSessions.id, sid),
+            eq(authSessions.userId, id),
+            eq(authSessions.refreshTokenHash, hash),
+          ),
+        );
+    } else {
+      await this.drizzle.db
+        .update(users)
+        .set({ refreshTokenHash: null })
+        .where(and(eq(users.id, id), eq(users.refreshTokenHash, hash)));
+    }
   }
 }

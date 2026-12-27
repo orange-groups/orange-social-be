@@ -10,9 +10,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
-import { AuthService } from './auth.service';
+import { AuthService, REFRESH_TOKEN_MAX_AGE_MS } from './auth.service';
 import type { ChangePasswordDto } from './dto/change-password.dto';
 import type { AuthUserDto } from './dto/register.dto';
 import { hashPassword, verifyPassword } from './password-hash';
@@ -23,12 +23,18 @@ import {
 
 /** Payloads signed by AuthService.issueTokens (shared with /auth/regis). */
 export type AccessTokenPayload = {
+  sid?: string;
   sub: string;
   email: string;
   username: string;
   tokenVersion: number;
 };
-type RefreshTokenPayload = { sub: string; tokenVersion: number; type: string };
+type RefreshTokenPayload = {
+  sub: string;
+  tokenVersion: number;
+  type: string;
+  sid?: string;
+};
 
 export type SessionResult = {
   accessToken: string;
@@ -70,38 +76,34 @@ export class AuthSessionService implements OnModuleInit {
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    const session = await this.issueSession(user);
-    await this.repository.setRefreshTokenHash(
-      user.id,
-      await this.authService.hashRefreshToken(session.refreshToken),
-    );
-    return session;
+    return this.issueSession(user);
   }
 
   /** Exchanges a valid refresh cookie for a new token pair (the old one stops working). */
   async refresh(refreshToken: string | undefined): Promise<SessionResult> {
     const payload = await this.verifyRefreshToken(refreshToken);
     const user = await this.repository.findById(payload.sub);
+    const hash = payload.sid
+      ? (
+          await this.repository.findSession(
+            payload.sub,
+            payload.sid,
+            payload.tokenVersion,
+          )
+        )?.refreshTokenHash
+      : user?.refreshTokenHash;
 
     if (
       !refreshToken ||
-      !user?.refreshTokenHash ||
+      !user ||
+      !hash ||
       user.tokenVersion !== payload.tokenVersion ||
-      !(await this.matchesStoredHash(refreshToken, user.refreshTokenHash))
+      !(await this.matchesStoredHash(refreshToken, hash))
     ) {
       throw new UnauthorizedException(SESSION_EXPIRED);
     }
 
-    const session = await this.issueSession(user);
-    const isRotated = await this.repository.rotateRefreshTokenHash(
-      user.id,
-      user.refreshTokenHash,
-      await this.authService.hashRefreshToken(session.refreshToken),
-    );
-    if (!isRotated) {
-      throw new UnauthorizedException(SESSION_EXPIRED);
-    }
-    return session;
+    return this.issueSession(user, payload.sid, hash);
   }
 
   /** Invalidates the refresh token in the database. Safe to call without a cookie. */
@@ -111,12 +113,17 @@ export class AuthSessionService implements OnModuleInit {
     );
     if (!payload || !refreshToken) return;
 
-    const user = await this.repository.findById(payload.sub);
-    if (
-      user?.refreshTokenHash &&
-      (await this.matchesStoredHash(refreshToken, user.refreshTokenHash))
-    ) {
-      await this.repository.setRefreshTokenHash(user.id, null);
+    const hash = payload.sid
+      ? (
+          await this.repository.findSession(
+            payload.sub,
+            payload.sid,
+            payload.tokenVersion,
+          )
+        )?.refreshTokenHash
+      : (await this.repository.findById(payload.sub))?.refreshTokenHash;
+    if (hash && (await this.matchesStoredHash(refreshToken, hash))) {
+      await this.repository.revokeSession(payload.sub, payload.sid, hash);
     }
   }
 
@@ -168,7 +175,16 @@ export class AuthSessionService implements OnModuleInit {
     }
     // Database connectivity failures are not invalid credentials.
     const user = await this.repository.findById(payload.sub);
-    if (!user || user.tokenVersion !== payload.tokenVersion) {
+    if (
+      !user ||
+      user.tokenVersion !== payload.tokenVersion ||
+      (payload.sid &&
+        !(await this.repository.findSession(
+          user.id,
+          payload.sid,
+          user.tokenVersion,
+        )))
+    ) {
       throw new UnauthorizedException(SESSION_EXPIRED);
     }
     return payload;
@@ -199,13 +215,31 @@ export class AuthSessionService implements OnModuleInit {
     return bcrypt.compare(digest, storedHash).catch(() => false);
   }
 
-  private async issueSession(user: SessionUserRecord): Promise<SessionResult> {
+  private async issueSession(
+    user: SessionUserRecord,
+    existing?: string,
+    previous?: string,
+  ): Promise<SessionResult> {
+    const sid = existing ?? randomUUID();
     const { accessToken, refreshToken } = await this.authService.issueTokens(
       user.id,
       user.email,
       user.username,
       user.tokenVersion,
+      sid,
     );
+    const saved = await this.repository.saveSession(
+      {
+        id: sid,
+        userId: user.id,
+        tokenVersion: user.tokenVersion,
+        refreshTokenHash: await this.authService.hashRefreshToken(refreshToken),
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_MS),
+      },
+      previous,
+      !existing && !!previous,
+    );
+    if (!saved) throw new UnauthorizedException(SESSION_EXPIRED);
     return { accessToken, refreshToken, user: toAuthUser(user) };
   }
 }

@@ -11,15 +11,13 @@ describe('AuthService', () => {
   let service: AuthService;
   let selectLimitMock: jest.Mock;
   let insertReturningMock: jest.Mock;
-  let updateWhereMock: jest.Mock;
-  let updateSetMock: jest.Mock;
+  let sessionInsert: jest.Mock;
   let signAsyncMock: jest.Mock;
 
   beforeEach(async () => {
     selectLimitMock = jest.fn();
     insertReturningMock = jest.fn();
-    updateWhereMock = jest.fn().mockResolvedValue(undefined);
-    updateSetMock = jest.fn().mockReturnValue({ where: updateWhereMock });
+    sessionInsert = jest.fn();
     signAsyncMock = jest
       .fn()
       .mockResolvedValueOnce('mock_access_token_15m')
@@ -34,14 +32,14 @@ describe('AuthService', () => {
             }),
           }),
         }),
-        insert: jest.fn().mockReturnValue({
-          values: jest.fn().mockReturnValue({
-            returning: insertReturningMock,
-          }),
-        }),
-        update: jest.fn().mockReturnValue({
-          set: updateSetMock,
-        }),
+        insert: jest
+          .fn()
+          .mockReturnValueOnce({
+            values: jest.fn().mockReturnValue({
+              returning: insertReturningMock,
+            }),
+          })
+          .mockReturnValue({ values: sessionInsert }),
       },
     };
 
@@ -120,9 +118,12 @@ describe('AuthService', () => {
       createdAt: now.toISOString(),
     });
 
+    const sid = (sessionInsert.mock.calls[0] as [{ id: string }])[0].id;
+    expect(sid).toEqual(expect.any(String));
     expect(signAsyncMock).toHaveBeenNthCalledWith(
       1,
       {
+        sid,
         sub: 'user-uuid-1',
         email: 'badan@example.com',
         username: 'badan',
@@ -137,12 +138,14 @@ describe('AuthService', () => {
         sub: 'user-uuid-1',
         tokenVersion: 0,
         type: 'refresh',
+        sid,
+        jti: expect.any(String) as unknown,
       },
       { secret: 'test_refresh_secret', expiresIn: '1d' },
     );
 
-    expect(updateSetMock).toHaveBeenCalledTimes(1);
-    const calls = updateSetMock.mock.calls as Array<
+    expect(sessionInsert).toHaveBeenCalledTimes(1);
+    const calls = sessionInsert.mock.calls as Array<
       [{ refreshTokenHash: string }]
     >;
     const updatedFields = calls[0][0];

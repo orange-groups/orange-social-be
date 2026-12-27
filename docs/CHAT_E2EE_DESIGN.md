@@ -1,6 +1,8 @@
 # Orange Social – Thiết kế mã hóa đầu cuối cho chat 1–1
 
-**Trạng thái: đề xuất, chưa triển khai.** Phạm vi đầu tiên là tin nhắn văn bản mới giữa hai tài khoản bạn bè. Mỗi tài khoản có thể có nhiều thiết bị. Không coi ảnh, tệp, cuộc gọi hoặc tin cũ là đã được mã hóa đầu cuối.
+**Trạng thái: thử nghiệm cục bộ, chưa phát hành.** Phạm vi đầu tiên là tin nhắn văn bản mới giữa hai tài khoản bạn bè. Mỗi tài khoản có thể có nhiều thiết bị. Không coi ảnh, tệp, cuộc gọi hoặc tin cũ là đã được mã hóa đầu cuối.
+
+Áp dụng `0010_auth_sessions.sql` trước khi chạy backend mới. Đăng ký và đăng nhập tạo `sid` riêng, refresh giữ `sid` và đổi `jti`. Cookie cũ được chuyển một lần khi refresh. JWT cũ không có `sid` chỉ dùng cho API cũ đến khi hết hạn. Logout thu hồi một phiên; thay đổi `tokenVersion` vô hiệu hóa mọi phiên. Không rollback ứng dụng về bản chỉ kiểm tra `tokenVersion` khi còn JWT mới đang hoạt động.
 
 ## 1. Trải nghiệm người dùng
 
@@ -35,7 +37,7 @@ E2EE không ngăn người nhận chụp ảnh, thiết bị bị chiếm quyề
 2. **Thêm thiết bị:** máy mới đăng nhập, tạo cặp khóa riêng, chứng minh sở hữu khóa và yêu cầu phê duyệt trong 5 phút. Orange thông báo cho các phiên tin cậy cùng tài khoản, hiển thị trình duyệt, hệ điều hành, thời điểm và dấu nhận diện yêu cầu trên cả hai máy. Khi người dùng chọn Cho phép, máy cũ ký duyệt đúng tài khoản, khóa công khai mới, mã yêu cầu một lần và thời hạn. Máy mới không thể tự duyệt. Chỉ chấp nhận quyết định đầu tiên khi cả hai phiên còn hợp lệ, thiết bị duyệt chưa bị thu hồi và yêu cầu chưa hết hạn. Hủy, từ chối hoặc hết hạn thì không chuyển khóa hay lịch sử. Các client kiểm tra chuỗi tin cậy trước khi xử lý Add/Welcome.
 3. **Đồng bộ lịch sử:** MLS chỉ cấp quyền từ lúc tham gia. Máy cũ có thể chuyển bản lưu lịch sử cục bộ đã mã hóa cho máy mới qua kênh ghép đôi đã xác thực. Không sao chép trạng thái MLS đang hoạt động, khóa gửi hay bộ đếm sang máy mới. Không dùng lại trạng thái cũ sau phục hồi.
 4. **Thu hồi:** API ngừng cấp dữ liệu và nhận lệnh từ thiết bị bị thu hồi. Tạm ngừng gửi trong từng hội thoại bị ảnh hưởng cho đến khi một thiết bị còn tin cậy hoàn tất Remove/Commit và chuyển sang epoch mới. Máy bị thu hồi vẫn có thể giữ nội dung đã đọc trước đó. Nếu không còn thiết bị hợp lệ, yêu cầu thiết lập lại và đối chiếu danh tính.
-5. **Điều kiện về phiên:** `AuthSessionService` hiện đối chiếu một `refreshTokenHash` trên tài khoản. Trước khi triển khai đa thiết bị, cần quản lý phiên riêng từng thiết bị để đăng nhập mới không làm mất khả năng gia hạn phiên duyệt. Ràng buộc phiên với khóa máy; không dùng JWT làm khóa giải mã. Phiên hết hạn có thể đăng nhập lại trên máy còn khóa. Khi đổi hoặc đặt lại mật khẩu, hủy các yêu cầu đang chờ và kiểm tra lại phiên trước khi cho duyệt. Không có bản sao lưu độc lập trong thiết kế này.
+5. **Điều kiện về phiên:** `AuthSessionService` quản lý phiên riêng từng thiết bị để đăng nhập mới không làm mất khả năng gia hạn phiên duyệt. Ràng buộc phiên với khóa máy; không dùng JWT làm khóa giải mã. Phiên hết hạn có thể đăng nhập lại trên máy còn khóa. Khi đổi hoặc đặt lại mật khẩu, hủy các yêu cầu đang chờ và kiểm tra lại phiên trước khi cho duyệt. Không có bản sao lưu độc lập trong thiết kế này.
 
 | Tình huống | Đọc lại được gì? |
 |---|---|

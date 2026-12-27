@@ -44,47 +44,43 @@ describe('App & Auth Registration (e2e)', () => {
             }),
           }),
         })),
-        insert: jest.fn().mockImplementation(() => ({
-          values: jest
-            .fn()
-            .mockImplementation(
-              (val: {
-                email: string;
-                username: string;
-                passwordHash: string;
-                fullName: string;
-              }) => ({
-                returning: jest.fn().mockImplementation(() => {
-                  const created: StoredUser = {
-                    id: 'e2e-user-uuid-1',
-                    email: val.email,
-                    username: val.username,
-                    passwordHash: val.passwordHash,
-                    fullName: val.fullName,
-                    avatarUrl: null,
-                    isEmailVerified: false,
-                    refreshTokenHash: null,
-                    tokenVersion: 0,
-                    createdAt: new Date('2026-10-26T09:30:00.000Z'),
-                  };
-                  usersStore.push(created);
-                  return Promise.resolve([created]);
+        insert: jest
+          .fn()
+          .mockImplementationOnce(() => ({
+            values: jest
+              .fn()
+              .mockImplementation(
+                (val: {
+                  email: string;
+                  username: string;
+                  passwordHash: string;
+                  fullName: string;
+                }) => ({
+                  returning: jest.fn().mockImplementation(() => {
+                    const created: StoredUser = {
+                      id: 'e2e-user-uuid-1',
+                      email: val.email,
+                      username: val.username,
+                      passwordHash: val.passwordHash,
+                      fullName: val.fullName,
+                      avatarUrl: null,
+                      isEmailVerified: false,
+                      refreshTokenHash: null,
+                      tokenVersion: 0,
+                      createdAt: new Date('2026-10-26T09:30:00.000Z'),
+                    };
+                    usersStore.push(created);
+                    return Promise.resolve([created]);
+                  }),
                 }),
-              }),
-            ),
-        })),
-        update: jest.fn().mockImplementation(() => ({
-          set: jest
-            .fn()
-            .mockImplementation((fields: { refreshTokenHash: string }) => ({
-              where: jest.fn().mockImplementation(() => {
-                if (usersStore[0]) {
-                  usersStore[0].refreshTokenHash = fields.refreshTokenHash;
-                }
-                return Promise.resolve();
-              }),
-            })),
-        })),
+              ),
+          }))
+          .mockImplementation(() => ({
+            values: (fields: { refreshTokenHash: string }) => {
+              usersStore[0].refreshTokenHash = fields.refreshTokenHash;
+              return Promise.resolve();
+            },
+          })),
       },
     };
 

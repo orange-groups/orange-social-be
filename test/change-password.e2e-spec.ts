@@ -62,9 +62,11 @@ describe('POST /auth/change-password', () => {
           Promise.resolve(id === user.id ? { ...user } : undefined),
         findByEmail: (email: string) =>
           Promise.resolve(email === user.email ? { ...user } : undefined),
-        setRefreshTokenHash: (_id: string, hash: string) => {
-          user.refreshTokenHash = hash;
-          return Promise.resolve();
+        findSession: () =>
+          Promise.resolve({ refreshTokenHash: user.refreshTokenHash }),
+        saveSession: (row: { refreshTokenHash: string }) => {
+          user.refreshTokenHash = row.refreshTokenHash;
+          return Promise.resolve(true);
         },
         replacePassword,
       })
