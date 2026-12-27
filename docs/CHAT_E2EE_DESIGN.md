@@ -4,6 +4,14 @@
 
 Áp dụng `0010_auth_sessions.sql` trước khi chạy backend mới. Đăng ký và đăng nhập tạo `sid` riêng, refresh giữ `sid` và đổi `jti`. Cookie cũ được chuyển một lần khi refresh. JWT cũ không có `sid` chỉ dùng cho API cũ đến khi hết hạn. Logout thu hồi một phiên; thay đổi `tokenVersion` vô hiệu hóa mọi phiên. Không rollback ứng dụng về bản chỉ kiểm tra `tokenVersion` khi còn JWT mới đang hoạt động.
 
+### Thử nghiệm duyệt thiết bị
+
+Sau `0011_chat_devices.sql`, đặt `CHAT_DEVICE_PILOT=true` ở API thử nghiệm và `VITE_CHAT_DEVICE_PILOT=true` ở UI. Mặc định tắt. Cờ này chỉ bật quản lý thiết bị; chat v1 chưa được bảo vệ bởi MLS.
+
+- `GET /chat/devices` trả `current`, `devices`, `requests` của tài khoản. `POST /chat/devices` nhận `{publicKey,label}` và cấp thử thách theo phiên, có hiệu lực 5 phút. Thiết bị ký trên khóa Ed25519 cục bộ.
+- `POST /chat/device-requests/:id/decision` nhận `{action,signature}`. `prove` chứng minh sở hữu khóa, `cancel` hủy, `approve` hoặc `reject` cần phiên khác đã được duyệt. `revoke` dùng ID máy đích và thu hồi cả phiên đã liên kết. Khóa và chữ ký dùng base64url không padding. Nội dung ký UTF-8 JSON theo thứ tự `["orange-device-v1",action,userId,id,publicKey,label,expiresAt,signerDeviceId]`; dùng chuỗi rỗng cho signer khi prove/cancel; bỏ label và expiresAt khi revoke. Nhãn do client khai báo, phải đối chiếu mã yêu cầu trên hai máy.
+- Mỗi phiên có một yêu cầu, giao dịch khóa theo tài khoản. Thay đổi phiên bản mật khẩu vô hiệu hóa cả quyền duyệt lẫn yêu cầu. Giới hạn thử nghiệm 32 khóa/tài khoản kể cả đã thu hồi. Chưa hỗ trợ thay danh tính khi mất hết khóa. Chưa dùng chữ ký này làm chứng thư MLS.
+
 ## 1. Trải nghiệm người dùng
 
 An mở Orange trên máy tính, Bình dùng điện thoại. Khi Bình đăng nhập trên laptop mới, Orange hỏi trên điện thoại đang đăng nhập: **“Cho phép Chrome trên laptop này nhận tin nhắn và đồng bộ lịch sử?”** Bình kiểm tra thông tin rồi chọn **Cho phép** hoặc **Từ chối**. Không cần PIN, quét QR hay nhập lại mật khẩu khi phiên tin cậy còn hiệu lực. Mở lại Orange trên chính trình duyệt đã được duyệt thì không cần xác nhận thêm.
