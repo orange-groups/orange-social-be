@@ -6,6 +6,7 @@ const MIGRATIONS = [
   '0008_block_relationships.sql',
   '0009_reaction_types.sql',
   '0010_auth_sessions.sql',
+  '0011_chat_devices.sql',
 ];
 
 const databaseUrl = process.env.DATABASE_URL;
